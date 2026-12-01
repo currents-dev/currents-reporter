@@ -177,6 +177,36 @@ describe('RecordEvents', () => {
     ]);
   });
 
+  it('ignores an older record whose step started before the open one', () => {
+    const events = new RecordEvents();
+    const withStep = (lastStep: TestRecordAttempt['lastStep']) =>
+      record({ attempts: [attempt({ lastStep })] });
+    const at = (second: number) =>
+      `2026-12-01T00:00:${String(second).padStart(2, '0')}.000Z`;
+    events.next(withStep({ ...step('s2'), startTime: at(5) }));
+    expect(events.next(withStep({ ...step('s0'), startTime: at(1) }))).toEqual(
+      []
+    );
+    expect(events.next(withStep(null))).toEqual([]);
+    expect(
+      events.next(
+        withStep({
+          ...step('s2', true),
+          startTime: at(5),
+          error: { message: 'boom' },
+        })
+      )
+    ).toEqual([
+      {
+        type: 'stepEnd',
+        testId: 'r1',
+        stepId: 's2',
+        durationMs: 30,
+        error: 'boom',
+      },
+    ]);
+  });
+
   it('ends a step with its error', () => {
     const events = new RecordEvents();
     events.next(record({ attempts: [attempt({ lastStep: step('s1') })] }));

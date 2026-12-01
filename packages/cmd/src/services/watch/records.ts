@@ -27,6 +27,7 @@ export type TestRecordAttempt = {
     /** The hook or fixture the step runs in; older servers do not send it. */
     hook?: StepHook | null;
     duration: number;
+    startTime?: string | null;
     error?: RecordError | null;
   } | null;
 };
@@ -56,6 +57,8 @@ type Seen = {
   begun: Set<number>;
   ended: Set<number>;
   step?: string;
+  /** When `step` started, in milliseconds since the epoch. */
+  stepStartedAt?: number;
   endedSteps: Set<string>;
   /** The last attempt was reported with the result of the done record. */
   doneEnded?: boolean;
@@ -132,8 +135,19 @@ function lastStepEvents(
   // hook or fixture prints as a step of the test.
   const step = attempt.lastStep;
   // A record older than one already read, as when a reconnect reads another
-  // copy of the database: its step has ended.
+  // copy of the database: its step has ended, it started before the open
+  // step, or the attempt has no step yet.
   if (step && seen.endedSteps.has(step.id)) return events;
+  if (
+    seen.step &&
+    !attempt.done &&
+    (!step ||
+      (step.startTime &&
+        seen.stepStartedAt !== undefined &&
+        Date.parse(step.startTime) < seen.stepStartedAt))
+  ) {
+    return events;
+  }
   const open = step && !step.done && !attempt.done ? step : undefined;
   if (seen.step && seen.step !== open?.id) {
     const ended = step?.id === seen.step ? step : undefined;
@@ -143,6 +157,9 @@ function lastStepEvents(
   }
   if (open && seen.step !== open.id) {
     seen.step = open.id;
+    seen.stepStartedAt = open.startTime
+      ? Date.parse(open.startTime)
+      : undefined;
     events.push(stepBegin(testId, open));
   }
   // A step that began and ended between two reads. Of a done attempt, only a
