@@ -84,13 +84,10 @@ async function postForm<T>(
   }
 }
 
-const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
-
 /**
- * The endpoints the server advertises must be on the API's own origin, over
- * HTTPS unless it is local. The API URL can come from a `.env` in whatever
- * directory the CLI runs in; without this, such a file could have `login`
- * open a look-alike sign-in page, or send the refresh token elsewhere.
+ * The endpoints the server advertises must be on the API's own origin, so
+ * that the refresh token is only sent to the server it came from. A `.env`
+ * that sets the API URL itself still points `login` wherever it likes.
  */
 export function assertOwnEndpoint(
   apiUrl: string,
@@ -99,11 +96,27 @@ export function assertOwnEndpoint(
 ) {
   const api = new URL(apiUrl);
   const url = new URL(endpoint);
-  const local = LOOPBACK_HOSTS.includes(url.hostname);
-  if (url.origin !== api.origin || (url.protocol !== 'https:' && !local)) {
+  if (url.origin !== api.origin) {
     throw new Error(
-      `${api.origin} advertised ${name} at ${printable(url.origin)}, which is not the API's own HTTPS origin`
+      `${api.origin} advertised ${name} at ${printable(url.origin)}, which is not the API's own origin`
     );
+  }
+}
+
+const notSupported = (apiUrl: string, path: string) =>
+  new Error(
+    `${new URL(apiUrl).origin} does not support "currents login": it has no OAuth metadata at ${path}`
+  );
+
+/** A 404 means the server has no such document, as on an older version. */
+async function getMetadata<T>(apiUrl: string, path: string) {
+  try {
+    return await getJson<T | undefined>(`${apiUrl}${path}`);
+  } catch (e) {
+    if (isHttpError(e) && e.status === 404) {
+      throw notSupported(apiUrl, path);
+    }
+    throw e;
   }
 }
 
@@ -112,9 +125,14 @@ export function assertOwnEndpoint(
  * the RFC 9728 document, which every authorize and token request carries.
  */
 export async function discover(apiUrl: string) {
-  const metadata = await getJson<AuthServerMetadata>(
-    `${apiUrl}/.well-known/oauth-authorization-server`
-  );
+  const metadataPath = '/.well-known/oauth-authorization-server';
+  const metadata = await getMetadata<AuthServerMetadata>(apiUrl, metadataPath);
+  if (
+    typeof metadata?.authorization_endpoint !== 'string' ||
+    typeof metadata.token_endpoint !== 'string'
+  ) {
+    throw notSupported(apiUrl, metadataPath);
+  }
   assertOwnEndpoint(
     apiUrl,
     metadata.authorization_endpoint,
@@ -128,9 +146,13 @@ export async function discover(apiUrl: string) {
       'revocation_endpoint'
     );
   }
-  const { resource } = await getJson<{ resource: string }>(
-    `${apiUrl}/.well-known/oauth-protected-resource`
-  );
+  const resourcePath = '/.well-known/oauth-protected-resource';
+  const resource = (
+    await getMetadata<{ resource?: unknown }>(apiUrl, resourcePath)
+  )?.resource;
+  if (typeof resource !== 'string') {
+    throw notSupported(apiUrl, resourcePath);
+  }
   return { metadata, resource };
 }
 
@@ -202,8 +224,8 @@ async function startLoopback(state: string) {
               `${escapeHtml(failed)}. You can close this tab.`
             )
           : page(
-              'Currents CLI is authorized',
-              'You can close this tab and return to your terminal.'
+              'Currents CLI received the approval',
+              'Return to your terminal to see whether the login succeeded. You can close this tab.'
             )
       );
     resolveQuery(url.searchParams);
@@ -243,14 +265,12 @@ function toCredentials(
   };
 }
 
-function queryOfPastedAddress(text: string) {
-  try {
-    return new URL(text.trim()).searchParams;
-  } catch {
-    throw new Error(
-      'The pasted text is not an address. Run "currents login" again.'
-    );
-  }
+/** The query of `text` when it is an address that carries `state`. */
+function pastedQuery(text: string, state: string) {
+  const address = text.trim();
+  if (!URL.canParse(address)) return undefined;
+  const query = new URL(address).searchParams;
+  return query.get('state') === state ? query : undefined;
 }
 
 /** Loopback authorization code flow with PKCE (RFC 8252, RFC 7636). */
@@ -259,14 +279,18 @@ export async function authorize({
   browser,
   onUrl,
   timeoutMs = LOGIN_TIMEOUT_MS,
-  pastedRedirect,
+  onPastedLine,
 }: {
   apiUrl: string;
   browser: boolean;
   onUrl: (url: string) => void;
   timeoutMs?: number;
-  /** The address the browser was sent to after the approval, pasted by the person. */
-  pastedRedirect?: Promise<string>;
+  /**
+   * Registers a listener for the lines the person pastes. A line is accepted
+   * when it is the address the browser was sent to after approving this
+   * login; the listener returns false for any other line.
+   */
+  onPastedLine?: (listener: (line: string) => boolean) => void;
 }): Promise<OAuthCredentials> {
   const { metadata, resource } = await discover(apiUrl);
   const verifier = randomBytes(32).toString('base64url');
@@ -286,6 +310,13 @@ export async function authorize({
       resource,
     });
     const url = `${metadata.authorization_endpoint}?${params}`;
+    const pasted = new Promise<URLSearchParams>((resolve) =>
+      onPastedLine?.((line) => {
+        const query = pastedQuery(line, state);
+        if (query) resolve(query);
+        return !!query;
+      })
+    );
     onUrl(url);
     if (browser) {
       openBrowser(url);
@@ -294,7 +325,7 @@ export async function authorize({
     let timer: NodeJS.Timeout | undefined;
     const query = await Promise.race([
       loopback.received,
-      ...(pastedRedirect ? [pastedRedirect.then(queryOfPastedAddress)] : []),
+      pasted,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () =>
@@ -308,12 +339,6 @@ export async function authorize({
       }),
     ]).finally(() => clearTimeout(timer));
 
-    // The loopback listener checks the state itself; a pasted address is checked here.
-    if (query.get('state') !== state) {
-      throw new Error(
-        'The pasted address is not the answer to this login. Run "currents login" again.'
-      );
-    }
     // RFC 9207: a response from another issuer is a mix-up attack.
     const iss = query.get('iss');
     if (iss && iss !== metadata.issuer) {

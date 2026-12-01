@@ -60,13 +60,20 @@ it('does not print the user and password of the REST API URL', async () => {
   expect(output).not.toContain('secret');
 });
 
-it('reads a pasted address from the terminal when it opens no browser', async () => {
+it('reads pasted lines from the terminal when it opens no browser', async () => {
   const isTTY = process.stdin.isTTY;
   process.stdin.isTTY = true;
-  let pasted: string | undefined;
-  vi.mocked(authorize).mockImplementation(async ({ pastedRedirect }) => {
-    process.stdin.emit('data', '\nhttp://127.0.0.1:1/callback?code=c\n');
-    pasted = await pastedRedirect;
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const lines: string[] = [];
+  vi.mocked(authorize).mockImplementation(async ({ onPastedLine }) => {
+    await new Promise<void>((resolve) => {
+      onPastedLine?.((line) => {
+        lines.push(line);
+        if (line === 'right') resolve();
+        return line === 'right';
+      });
+      process.stdin.emit('data', '\nwrong\nright\n');
+    });
     return credentials('new');
   });
 
@@ -76,5 +83,22 @@ it('reads a pasted address from the terminal when it opens no browser', async ()
     process.stdin.isTTY = isTTY;
   }
 
-  expect(pasted).toBe('http://127.0.0.1:1/callback?code=c');
+  expect(lines).toEqual(['wrong', 'right']);
+  expect(log.mock.calls.flat().join('\n')).toContain(
+    'That is not the address of the page shown after approving this login'
+  );
+});
+
+it('says when it replaces a login for another API', async () => {
+  await writeCredentials({
+    ...credentials('old'),
+    apiUrl: 'https://other.example.test',
+  });
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+  await handleLogin({ browser: false });
+
+  expect(log.mock.calls.flat().join('\n')).toContain(
+    'This replaces the stored login for https://other.example.test with one for https://api.example.test.'
+  );
 });

@@ -37,7 +37,15 @@ export const getCredentialsPath = () =>
     'credentials.json'
   );
 
-/** Null when there is no file or it is not JSON. */
+const isLogin = (
+  login: Partial<OAuthCredentials> | undefined
+): login is OAuthCredentials =>
+  typeof login?.apiUrl === 'string' &&
+  URL.canParse(login.apiUrl) &&
+  typeof login.accessToken === 'string' &&
+  typeof login.expiresAt === 'number';
+
+/** Null when there is no file, or it does not hold a login. */
 export async function readCredentials(): Promise<OAuthCredentials | null> {
   const file = getCredentialsPath();
   let content: string;
@@ -50,11 +58,13 @@ export async function readCredentials(): Promise<OAuthCredentials | null> {
     }
     throw new Error(`Could not read the login in ${file}: ${code ?? message}`);
   }
+  let login: Partial<OAuthCredentials> | undefined;
   try {
-    return (JSON.parse(content) as CredentialsFile).login ?? null;
+    login = (JSON.parse(content) as CredentialsFile | null)?.login;
   } catch {
     return null;
   }
+  return isLogin(login) ? login : null;
 }
 
 /**

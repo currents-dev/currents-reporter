@@ -2,6 +2,7 @@ import { debug as _debug } from '@debug';
 import { removeAuthFromUrl } from '@lib';
 import { info, success, warn } from '@logger';
 import readline from 'readline';
+import { setTimeout as sleep } from 'timers/promises';
 import { getAuthHeaders, toApiError } from '../../api';
 import { ClientType, getClient } from '../../http/client';
 import { requireRestAPIBaseUrl } from '../../http/httpConfig';
@@ -25,6 +26,7 @@ import {
 const debug = _debug.extend('auth');
 
 const REFRESH_MARGIN_MS = 60 * 1000;
+const REFUSED_REFRESH_RETRY_MS = 1000;
 
 const getApiUrl = () => requireRestAPIBaseUrl().replace(/\/+$/, '');
 
@@ -43,32 +45,59 @@ export function explainRefusedLogin(e: unknown) {
 }
 
 /**
- * The stored login for the REST API in use, refreshed when its access token
- * expires within a minute. Null when there is no login for that API: the
- * token of one installation is not sent to another.
+ * Null when the stored login is for another REST API: the token of one
+ * installation is not sent to another.
  */
-export async function getLoginCredentials(): Promise<OAuthCredentials | null> {
+async function readLoginForRestApi() {
   const credentials = await readCredentials();
-  if (!credentials) {
-    return null;
-  }
   if (
+    credentials &&
     new URL(credentials.apiUrl).origin !==
-    new URL(requireRestAPIBaseUrl()).origin
+      new URL(requireRestAPIBaseUrl()).origin
   ) {
     debug('The stored login is for another REST API URL');
     return null;
   }
-  if (credentials.expiresAt - Date.now() > REFRESH_MARGIN_MS) {
+  return credentials;
+}
+
+const expiresSoon = (credentials: OAuthCredentials) =>
+  credentials.expiresAt - Date.now() <= REFRESH_MARGIN_MS;
+
+async function refreshAndStore(credentials: OAuthCredentials) {
+  const refreshed = await refresh(credentials);
+  await writeCredentials(refreshed);
+  return refreshed;
+}
+
+/**
+ * The stored login for the REST API in use, refreshed when its access token
+ * expires within a minute. Null when there is no login for that API.
+ */
+export async function getLoginCredentials(): Promise<OAuthCredentials | null> {
+  const credentials = await readLoginForRestApi();
+  if (!credentials || !expiresSoon(credentials)) {
     return credentials;
   }
   try {
-    const refreshed = await refresh(credentials);
-    await writeCredentials(refreshed);
-    return refreshed;
+    return await refreshAndStore(credentials);
+  } catch (e) {
+    if (!(e instanceof OAuthLoginError)) throw e;
+  }
+  // When another command refreshed the same token a moment earlier, the API
+  // refuses this refresh until it has stored the answer it repeats for the
+  // same token, which takes milliseconds. By then that command may also have
+  // stored the new login.
+  await sleep(REFUSED_REFRESH_RETRY_MS);
+  const current = await readLoginForRestApi();
+  if (!current || !expiresSoon(current)) {
+    return current;
+  }
+  try {
+    return await refreshAndStore(current);
   } catch (e) {
     if (e instanceof OAuthLoginError) {
-      throw new Error(
+      throw new OAuthLoginError(
         `The stored login has expired or was revoked (${e.message}). Run "currents login" again.`
       );
     }
@@ -91,6 +120,12 @@ export async function handleLogin({
   timeoutSeconds?: number;
 }) {
   const apiUrl = getApiUrl();
+  const previous = await readCredentials().catch(() => null);
+  if (previous && new URL(previous.apiUrl).origin !== new URL(apiUrl).origin) {
+    warn(
+      `This replaces the stored login for ${new URL(previous.apiUrl).origin} with one for ${new URL(apiUrl).origin}.`
+    );
+  }
   const openBrowser = browser && canOpenBrowser();
   // Over SSH the browser runs on another machine and cannot reach the
   // listener on 127.0.0.1 here, so the person pastes the address instead.
@@ -103,11 +138,16 @@ export async function handleLogin({
       apiUrl,
       browser: openBrowser,
       timeoutMs: timeoutSeconds ? timeoutSeconds * 1000 : undefined,
-      pastedRedirect:
+      onPastedLine:
         prompt &&
-        new Promise((resolve) =>
-          prompt.on('line', (line) => line.trim() && resolve(line))
-        ),
+        ((accept) =>
+          prompt.on('line', (line) => {
+            if (line.trim() && !accept(line)) {
+              warn(
+                'That is not the address of the page shown after approving this login. Paste it again.'
+              );
+            }
+          })),
       onUrl: (url) =>
         info(
           `${openBrowser ? 'Opened' : 'Open'} this link to log in to Currents:\n\n  ${printable(url)}\n\nWaiting for approval in the browser…${
@@ -125,9 +165,22 @@ export async function handleLogin({
   info(`Credentials saved to ${getCredentialsPath()}`);
 }
 
+/**
+ * Revokes the stored refresh token, so that a copy of credentials.json stops
+ * working. If that token was already rotated (a refresh whose response was
+ * lost), Better Auth answers by deleting every `currents-cli` token of the
+ * user, also on other machines. The CLI cannot tell: a public client cannot
+ * introspect a token.
+ *
+ * The file is deleted also when the revocation fails. Keeping it for a retry
+ * would send a token the server may have revoked already, with the same
+ * result.
+ */
 export async function handleLogout() {
   const credentials = await readCredentials();
   if (!credentials) {
+    // A file that is not JSON can still hold a token.
+    await deleteCredentials();
     info('Not logged in.');
     return;
   }

@@ -106,14 +106,14 @@ describe('assertOwnEndpoint', () => {
     const check = () =>
       assertOwnEndpoint('https://api.currents.dev', endpoint, 'token_endpoint');
     if (allowed) expect(check).not.toThrow();
-    else expect(check).toThrow(/not the API's own HTTPS origin/);
+    else expect(check).toThrow(/not the API's own origin/);
   });
 
-  it('allows http on a loopback address', () => {
+  it('allows http when the API URL is http on the same origin', () => {
     expect(() =>
       assertOwnEndpoint(
-        'http://localhost:4000',
-        'http://localhost:4000/token',
+        'http://currents.internal:4000',
+        'http://currents.internal:4000/token',
         'token_endpoint'
       )
     ).not.toThrow();
@@ -229,30 +229,38 @@ describe('authorize', () => {
   });
 
   describe('with a pasted address', () => {
-    /** The address the browser shows after the approval, with the query `answer` returns. */
-    const pastedAddress = (
-      answer: (params: URLSearchParams) => Record<string, string>
+    /**
+     * Pastes `lines` and then the address the browser shows after the
+     * approval, with the query `answer` returns. `accepted` collects what
+     * authorize answered for each line.
+     */
+    const paste = (
+      answer: (params: URLSearchParams) => Record<string, string>,
+      lines: string[] = []
     ) => {
-      let resolvePasted: (text: string) => void;
-      const pastedRedirect = new Promise<string>((resolve) => {
-        resolvePasted = resolve;
-      });
-      const onUrl = (url: string) => {
-        const params = new URL(url).searchParams;
-        const callback = new URL(params.get('redirect_uri')!);
-        for (const [key, value] of Object.entries(answer(params))) {
-          callback.searchParams.set(key, value);
-        }
-        resolvePasted(` ${callback}\n`);
+      let listener: (line: string) => boolean = () => false;
+      const accepted: boolean[] = [];
+      return {
+        accepted,
+        onPastedLine: (l: (line: string) => boolean) => (listener = l),
+        onUrl: (url: string) => {
+          const params = new URL(url).searchParams;
+          const callback = new URL(params.get('redirect_uri')!);
+          for (const [key, value] of Object.entries(answer(params))) {
+            callback.searchParams.set(key, value);
+          }
+          for (const line of [...lines, ` ${callback}`]) {
+            accepted.push(listener(line));
+          }
+        },
       };
-      return { pastedRedirect, onUrl };
     };
 
     it('exchanges the code of the pasted address', async () => {
       const credentials = await authorize({
         apiUrl: server.url,
         browser: false,
-        ...pastedAddress((params) => ({
+        ...paste((params) => ({
           code: 'pasted',
           state: params.get('state')!,
           iss: 'https://id.test',
@@ -263,26 +271,16 @@ describe('authorize', () => {
       expect(credentials.accessToken).toBe('at');
     });
 
-    it('refuses a pasted address without the state of this login', async () => {
-      await expect(
-        authorize({
-          apiUrl: server.url,
-          browser: false,
-          ...pastedAddress(() => ({ code: 'pasted', state: 'other' })),
-        })
-      ).rejects.toThrow(/not the answer to this login/);
-      expect(server.requests.some((r) => r.url === '/token')).toBe(false);
-    });
+    it('keeps waiting after a line that is not the address of this login', async () => {
+      const pasted = paste(
+        (params) => ({ code: 'pasted', state: params.get('state')! }),
+        ['y', 'http://127.0.0.1:1/callback?code=old&state=other']
+      );
 
-    it('refuses pasted text that is not an address', async () => {
-      await expect(
-        authorize({
-          apiUrl: server.url,
-          browser: false,
-          onUrl: () => {},
-          pastedRedirect: Promise.resolve('code=abc'),
-        })
-      ).rejects.toThrow(/not an address/);
+      await authorize({ apiUrl: server.url, browser: false, ...pasted });
+
+      expect(pasted.accepted).toEqual([false, false, true]);
+      expect(tokenForm().get('code')).toBe('pasted');
     });
   });
 
@@ -306,6 +304,24 @@ describe('authorize', () => {
     ).rejects.toThrow(
       'Could not listen on 127.0.0.1 for the answer of the browser: listen EADDRNOTAVAIL'
     );
+  });
+
+  it('says the server does not support login when it has no metadata', async () => {
+    const login = () =>
+      authorize({ apiUrl: server.url, browser: false, onUrl: () => {} });
+    const origin = new URL(server.url).origin;
+
+    metadata = {};
+    await expect(login()).rejects.toThrow(
+      `${origin} does not support "currents login": it has no OAuth metadata at /.well-known/oauth-authorization-server`
+    );
+    await expect(
+      authorize({
+        apiUrl: `${server.url}/missing`,
+        browser: false,
+        onUrl: () => {},
+      })
+    ).rejects.toThrow(`${origin} does not support "currents login"`);
   });
 
   it('times out', async () => {

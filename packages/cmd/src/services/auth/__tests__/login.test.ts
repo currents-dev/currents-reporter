@@ -15,6 +15,7 @@ import { getProgram } from '../../../bin/program';
 import { resolveApiKey } from '../../../commands/api/request';
 import { ApiServer, startApiServer } from '../../../test-utils/api-server';
 import { getLoginCredentials, handleLogout, handleWhoami } from '..';
+import { OAuthLoginError } from '../oauth';
 import {
   deleteCredentials,
   getCredentialsPath,
@@ -38,6 +39,10 @@ let server: ApiServer;
 let configDir: string;
 let tokenStatus: number;
 let revokeStatus: number;
+/** Statuses for the next token requests; after them, tokenStatus. */
+let tokenStatuses: number[];
+/** Runs when the token endpoint refuses a request. */
+let onTokenRefused: () => void;
 
 beforeAll(async () => {
   server = await startApiServer((request) => {
@@ -56,12 +61,14 @@ beforeAll(async () => {
       return { status: 200, json: { resource: server.url } };
     }
     if (request.url === '/token') {
-      return tokenStatus === 200
+      const status = tokenStatuses.shift() ?? tokenStatus;
+      if (status !== 200) onTokenRefused();
+      return status === 200
         ? {
             status: 200,
             json: { access_token: 'new-at', refresh_token: 'new-rt' },
           }
-        : { status: tokenStatus, json: { error: 'invalid_grant' } };
+        : { status, json: { error: 'invalid_grant' } };
     }
     if (request.url === '/revoke') return { status: revokeStatus, body: '' };
     if (request.url === '/v1/me/organizations') {
@@ -100,6 +107,8 @@ beforeEach(async () => {
   server.requests.length = 0;
   tokenStatus = 200;
   revokeStatus = 200;
+  tokenStatuses = [];
+  onTokenRefused = () => {};
 });
 
 afterEach(async () => {
@@ -175,6 +184,20 @@ describe('credentials', () => {
     );
   });
 
+  it('reads no login from a file without the fields of a login', async () => {
+    for (const login of [
+      {},
+      { apiUrl: 'not a url', accessToken: 'at', expiresAt: 1 },
+      { apiUrl: server.url, expiresAt: 1 },
+      { apiUrl: server.url, accessToken: 'at' },
+    ]) {
+      await fs.writeJson(getCredentialsPath(), { login });
+      expect(await readCredentials()).toBeNull();
+    }
+    await fs.writeJson(getCredentialsPath(), null);
+    expect(await readCredentials()).toBeNull();
+  });
+
   it('reads no login from a missing or broken file', async () => {
     expect(await readCredentials()).toBeNull();
     vi.stubEnv('CURRENTS_CONFIG_DIR', path.join(configDir, 'file'));
@@ -212,13 +235,37 @@ describe('getLoginCredentials', () => {
     expect((await fs.stat(getCredentialsPath())).mode & 0o777).toBe(0o600);
   });
 
-  it('asks to log in again when the refresh token is refused', async () => {
+  it('asks to log in again when the refresh token is refused twice', async () => {
     tokenStatus = 400;
     await login({ expiresAt: 0 });
 
-    await expect(getLoginCredentials()).rejects.toThrow(
-      /Run "currents login" again/
-    );
+    const error = await getLoginCredentials().catch((e) => e);
+
+    expect(error).toBeInstanceOf(OAuthLoginError);
+    expect(error.message).toMatch(/Run "currents login" again/);
+    expect(server.requests.filter((r) => r.url === '/token')).toHaveLength(2);
+  });
+
+  it('refreshes again once when the first refresh is refused', async () => {
+    tokenStatuses = [400];
+    await login({ expiresAt: 0 });
+
+    expect(await getLoginCredentials()).toMatchObject({
+      accessToken: 'new-at',
+    });
+    expect(server.requests.filter((r) => r.url === '/token')).toHaveLength(2);
+  });
+
+  it('uses the login another command stored after its own refresh was refused', async () => {
+    tokenStatuses = [400];
+    onTokenRefused = () =>
+      void login({ accessToken: 'other-at', refreshToken: 'other-rt' });
+    await login({ expiresAt: 0 });
+
+    expect(await getLoginCredentials()).toMatchObject({
+      accessToken: 'other-at',
+    });
+    expect(server.requests.filter((r) => r.url === '/token')).toHaveLength(1);
   });
 
   it('names CURRENTS_REST_API_URL when it is not a URL', async () => {
@@ -362,6 +409,15 @@ describe('commands with the stored login', () => {
     );
     expect(await fs.pathExists(getCredentialsPath())).toBe(false);
     expect(output).not.toContain('stored-rt');
+  });
+
+  it('currents logout deletes a file that holds no login', async () => {
+    await fs.writeFile(getCredentialsPath(), '{"login": {"refreshTok');
+
+    await handleLogout();
+
+    expect(await fs.pathExists(getCredentialsPath())).toBe(false);
+    expect(output).toContain('Not logged in.');
   });
 
   it('currents logout deletes the file when the revocation fails', async () => {
