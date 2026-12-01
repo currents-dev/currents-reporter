@@ -59,6 +59,8 @@ let tokenStatuses: number[];
 let onTokenRefused: () => void;
 /** Runs when the token endpoint issues tokens. */
 let onTokenIssued: () => void;
+/** The access token the token endpoint issues; the API refuses `revoked-at`. */
+let issuedAccessToken: string;
 
 beforeAll(async () => {
   server = await startApiServer((request) => {
@@ -83,7 +85,7 @@ beforeAll(async () => {
       return status === 200
         ? {
             status: 200,
-            json: { access_token: 'new-at', refresh_token: 'new-rt' },
+            json: { access_token: issuedAccessToken, refresh_token: 'new-rt' },
           }
         : { status, json: { error: 'invalid_grant' } };
     }
@@ -127,6 +129,7 @@ beforeEach(async () => {
   tokenStatuses = [];
   onTokenRefused = () => {};
   onTokenIssued = () => {};
+  issuedAccessToken = 'new-at';
 });
 
 afterEach(async () => {
@@ -303,6 +306,17 @@ describe('getLoginCredentials', () => {
     expect(error).toBeInstanceOf(OAuthLoginError);
     expect(error.message).toMatch(/Run "currents login" again/);
     expect(server.requests.filter((r) => r.url === '/token')).toHaveLength(2);
+    // The next command must not send the refused refresh token again.
+    expect(await fs.pathExists(getCredentialsPath())).toBe(false);
+  });
+
+  it('does not wait to try again when there is no refresh token', async () => {
+    await login({ expiresAt: 0, refreshToken: undefined });
+    const started = Date.now();
+
+    await expect(getLoginCredentials()).rejects.toBeInstanceOf(OAuthLoginError);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(server.requests.some((r) => r.url === '/token')).toBe(false);
   });
 
   it('refreshes again once when the first refresh is refused', async () => {
@@ -436,11 +450,32 @@ describe('commands with the stored login', () => {
     expect(request?.headers.authorization).toBe('Bearer env-key');
   });
 
-  it('asks to log in again when the API refuses the stored login', async () => {
+  it('refreshes the login and repeats the request when the API answers 401', async () => {
+    await login({ accessToken: 'revoked-at' });
+
+    expect(await run('api', '/v1/runs/r1', '-f', 'name=x')).toBe(0);
+    const requests = server.requests.filter((r) => r.url === '/v1/runs/r1');
+    expect(requests.map((r) => r.headers.authorization)).toEqual([
+      'Bearer revoked-at',
+      'Bearer new-at',
+    ]);
+    expect(requests.map((r) => r.body.toString())).toEqual([
+      '{"name":"x"}',
+      '{"name":"x"}',
+    ]);
+    expect(output).not.toContain('Unauthorized');
+    expect(await readCredentials()).toMatchObject({ accessToken: 'new-at' });
+  });
+
+  it('asks to log in again when the API refuses the refreshed login too', async () => {
+    issuedAccessToken = 'revoked-at';
     await login({ accessToken: 'revoked-at' });
 
     expect(await run('api', '/v1/runs/r1')).toBe(1);
     expect(output).toMatch(/refused the stored login.*currents login/);
+    expect(server.requests.filter((r) => r.url === '/v1/runs/r1')).toHaveLength(
+      2
+    );
   });
 
   it('reports a refused CURRENTS_API_KEY as it is', async () => {
@@ -516,7 +551,16 @@ describe('commands with the stored login', () => {
     expect(output).not.toContain('stored-at');
   });
 
+  it('currents whoami refreshes the login when the API answers 401', async () => {
+    await login({ accessToken: 'revoked-at' });
+
+    await handleWhoami();
+
+    expect(output).toContain('Organization: Acme (o1), admin');
+  });
+
   it('currents whoami asks to log in again when the API refuses the token', async () => {
+    issuedAccessToken = 'revoked-at';
     await login({ accessToken: 'revoked-at' });
 
     await expect(handleWhoami()).rejects.toThrow(

@@ -25,7 +25,15 @@ import {
   SCOPES,
 } from '../oauth';
 
+vi.mock('../../../http/httpRetry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../http/httpRetry')>()),
+  getDelay: () => 0,
+  onRetry: () => {},
+}));
+
 let server: ApiServer;
+/** Statuses for the next requests of the metadata document; after them, 200. */
+let metadataStatuses: number[] = [];
 let metadata: Record<string, string>;
 let tokenResponse: (request: RecordedRequest) => Response;
 const RESOURCE = 'https://api.test';
@@ -33,7 +41,7 @@ const RESOURCE = 'https://api.test';
 beforeAll(async () => {
   server = await startApiServer((request) => {
     if (request.url === '/.well-known/oauth-authorization-server') {
-      return { status: 200, json: metadata };
+      return { status: metadataStatuses.shift() ?? 200, json: metadata };
     }
     if (request.url === '/.well-known/oauth-protected-resource') {
       return { status: 200, json: { resource: RESOURCE } };
@@ -380,6 +388,20 @@ describe('refresh', () => {
       scope: SCOPES,
     });
     expect(credentials.expiresAt).toBeGreaterThan(Date.now());
+  });
+
+  it('retries the metadata request after a 502, but not the token request', async () => {
+    metadataStatuses = [502];
+    tokenResponse = () => ({ status: 502, json: {} });
+
+    await expect(refresh({ ...stored, apiUrl: server.url })).rejects.toThrow(
+      '/token answered HTTP 502'
+    );
+    const urls = server.requests.map((r) => r.url);
+    expect(
+      urls.filter((u) => u === '/.well-known/oauth-authorization-server')
+    ).toHaveLength(2);
+    expect(urls.filter((u) => u === '/token')).toHaveLength(1);
   });
 
   it('fails with OAuthLoginError when the refresh token is refused', async () => {

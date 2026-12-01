@@ -93,38 +93,81 @@ async function refreshAndStore(credentials: OAuthCredentials) {
   return refreshed;
 }
 
+/** Refreshes `credentials`, and tries once more when the API refuses it. */
+async function refreshLogin(
+  credentials: OAuthCredentials
+): Promise<OAuthCredentials | null> {
+  let refused: OAuthLoginError;
+  try {
+    return await refreshAndStore(credentials);
+  } catch (e) {
+    if (!(e instanceof OAuthLoginError)) throw e;
+    refused = e;
+  }
+  if (credentials.refreshToken) {
+    // When another command refreshed the same token a moment earlier, the API
+    // refuses this refresh until it has stored the answer it repeats for the
+    // same token, which takes milliseconds. By then that command may also
+    // have stored the new login.
+    await sleep(REFUSED_REFRESH_RETRY_MS);
+    const current = await readLoginForRestApi();
+    if (current?.refreshToken !== credentials.refreshToken) {
+      return current;
+    }
+    try {
+      return await refreshAndStore(credentials);
+    } catch (e) {
+      if (!(e instanceof OAuthLoginError)) throw e;
+      refused = e;
+    }
+  }
+  // Every later command would send the refused token again, and Better Auth
+  // answers a rotated one by deleting every `currents-cli` token of the user.
+  const stored = await readCredentials().catch(() => null);
+  if (stored && stored.refreshToken === credentials.refreshToken) {
+    await deleteCredentials().catch(() => {});
+  }
+  throw new OAuthLoginError(
+    `The stored login has expired or was revoked (${refused.message}). Run "currents login" again.`
+  );
+}
+
 /**
  * The stored login for the REST API in use, refreshed when its access token
  * expires within a minute. Null when there is no login for that API.
  */
 export async function getLoginCredentials(): Promise<OAuthCredentials | null> {
   const credentials = await readLoginForRestApi();
-  if (!credentials || !expiresSoon(credentials)) {
-    return credentials;
+  return credentials && expiresSoon(credentials)
+    ? refreshLogin(credentials)
+    : credentials;
+}
+
+/**
+ * Runs `request` with the access token of the stored login. On a 401 it
+ * refreshes the login and runs `request` once more: the API checks the expiry
+ * by its own clock, and the clock here can run behind, as in a VM after
+ * sleep. A second 401 means the login was revoked.
+ */
+export async function withLoginRefreshOn401<T>(
+  accessToken: string,
+  request: (accessToken: string) => Promise<T>
+): Promise<T> {
+  try {
+    return await request(accessToken);
+  } catch (e) {
+    if ((e as { status?: unknown } | null)?.status !== 401) throw e;
+    debug('The API refused the stored login, refreshing it');
+  }
+  const stored = await readLoginForRestApi();
+  const refreshed = stored && (await refreshLogin(stored));
+  if (!refreshed) {
+    throw new Error(REFUSED_LOGIN);
   }
   try {
-    return await refreshAndStore(credentials);
+    return await request(refreshed.accessToken);
   } catch (e) {
-    if (!(e instanceof OAuthLoginError)) throw e;
-  }
-  // When another command refreshed the same token a moment earlier, the API
-  // refuses this refresh until it has stored the answer it repeats for the
-  // same token, which takes milliseconds. By then that command may also have
-  // stored the new login.
-  await sleep(REFUSED_REFRESH_RETRY_MS);
-  const current = await readLoginForRestApi();
-  if (!current || !expiresSoon(current)) {
-    return current;
-  }
-  try {
-    return await refreshAndStore(current);
-  } catch (e) {
-    if (e instanceof OAuthLoginError) {
-      throw new OAuthLoginError(
-        `The stored login has expired or was revoked (${e.message}). Run "currents login" again.`
-      );
-    }
-    throw e;
+    throw explainRefusedLogin(e);
   }
 }
 
@@ -233,6 +276,17 @@ type Organization = {
   current: boolean;
 };
 
+async function getOrganizations(accessToken: string) {
+  const res = await getClient(ClientType.REST_API).request<{
+    data: Organization[];
+  }>({
+    method: 'GET',
+    url: 'v1/me/organizations',
+    headers: getAuthHeaders({ apiKey: accessToken }),
+  });
+  return res.data.data;
+}
+
 export async function handleWhoami() {
   const credentials = await getLoginCredentials();
   if (!credentials) {
@@ -242,18 +296,12 @@ export async function handleWhoami() {
   }
   let organizations: Organization[];
   try {
-    const res = await getClient(ClientType.REST_API).request<{
-      data: Organization[];
-    }>({
-      method: 'GET',
-      url: 'v1/me/organizations',
-      headers: getAuthHeaders({ apiKey: credentials.accessToken }),
-    });
-    organizations = res.data.data;
+    organizations = await withLoginRefreshOn401(
+      credentials.accessToken,
+      getOrganizations
+    );
   } catch (e) {
-    throw isHttpError(e) && e.status === 401
-      ? explainRefusedLogin(e)
-      : toApiError(e);
+    throw isHttpError(e) ? toApiError(e) : e;
   }
   const org = organizations.find((o) => o.current);
   const lines = [

@@ -1,12 +1,19 @@
 import { debug as _debug } from '@debug';
-import { redactSecret } from '@lib';
+import { redactSecret, urlForLog } from '@lib';
 import { spawn } from 'child_process';
 import { escape } from 'lodash';
 import { createHash, randomBytes } from 'crypto';
 import http from 'http';
+import { setTimeout as sleep } from 'timers/promises';
 import { AddressInfo } from 'net';
 import { getTimeout } from '../../http/httpConfig';
-import { isHttpError, sendRequest } from '../../http/send';
+import {
+  getDelay,
+  getMaxRetries,
+  isRetriableRestError,
+  onRetry,
+} from '../../http/httpRetry';
+import { HttpError, isHttpError, sendRequest } from '../../http/send';
 import { OAuthCredentials } from './credentials';
 
 const debug = _debug.extend('auth');
@@ -40,14 +47,28 @@ type TokenResponse = {
 export const printable = (text: string) =>
   text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 
+/** Retried like a GET of the REST client. The token and revoke POSTs are not. */
 async function getJson<T>(url: string): Promise<T> {
-  const res = await sendRequest<T>({
-    method: 'GET',
-    url,
-    timeout: getTimeout(),
-    followRedirects: false,
-  });
-  return res.data;
+  for (let retry = 0; ; retry++) {
+    try {
+      const res = await sendRequest<T>({
+        method: 'GET',
+        url,
+        timeout: getTimeout(),
+        followRedirects: false,
+      });
+      return res.data;
+    } catch (e) {
+      if (retry >= getMaxRetries() || !isRetriableRestError(e as Error)) {
+        throw e;
+      }
+      onRetry(retry + 1, e as HttpError, {
+        method: 'GET',
+        url: urlForLog(url),
+      });
+      await sleep(getDelay(retry + 1, e as HttpError));
+    }
+  }
 }
 
 /**
