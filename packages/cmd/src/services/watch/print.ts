@@ -48,14 +48,15 @@ export function createLinePrinter(
     error: string | undefined,
     detail: TerminalErrorDetail | undefined
   ) => {
-    if (!error?.trim()) return;
-    const printed = printedErrors.get(testId) ?? new Set<string>();
-    printedErrors.set(testId, printed);
-    if (printed.has(error)) return;
-    printed.add(error);
-    const lines = terminalText(error).split('\n');
-    while (lines.length && !lines[0].trim()) lines.shift();
-    lines.forEach((line) => write(`${DETAIL_INDENT}${line}`));
+    if (error?.trim()) {
+      const printed = printedErrors.get(testId) ?? new Set<string>();
+      printedErrors.set(testId, printed);
+      if (printed.has(error)) return;
+      printed.add(error);
+      const lines = terminalText(error).split('\n');
+      while (lines.length && !lines[0].trim()) lines.shift();
+      lines.forEach((line) => write(`${DETAIL_INDENT}${line}`));
+    }
     if (detail?.location) {
       // The path is from the machine that ran the test: shortened only when
       // it is inside the directory that `watch` runs in.

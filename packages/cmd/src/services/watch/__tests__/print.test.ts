@@ -249,4 +249,34 @@ describe('createLinePrinter', () => {
       'Run passed: 0 passed, 0 failed, 0 flaky, 1 skipped',
     ]);
   });
+
+  it('prints the location and snippet of an error with no message', () => {
+    const lines: string[] = [];
+    const print = createLinePrinter((line) => lines.push(line), '/repo');
+    print({
+      type: 'testBegin',
+      testId: 'a',
+      title: ['pays'],
+      file: 'cart.spec.ts',
+      worker: 'm/0',
+      retry: 0,
+    });
+    print({
+      type: 'testEnd',
+      testId: 'a',
+      status: 'failed',
+      durationMs: 100,
+      retry: 0,
+      errorDetail: {
+        location: { file: 'tests/cart.spec.ts', line: 22 },
+        snippet: '> 22 |   expect(total).toBe(2);',
+      },
+    });
+    expect(lines).toEqual([
+      '▸ cart.spec.ts › pays',
+      '✗ cart.spec.ts › pays 0.1s',
+      '      at tests/cart.spec.ts:22',
+      '      > 22 |   expect(total).toBe(2);',
+    ]);
+  });
 });
