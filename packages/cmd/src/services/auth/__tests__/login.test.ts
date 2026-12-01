@@ -391,6 +391,14 @@ describe('resolveApiKey', () => {
     await expect(resolveApiKey('', 'cli')).rejects.toThrow(/is blank/);
   });
 
+  it('names the API key options when the login cannot be read', async () => {
+    await fs.mkdir(getCredentialsPath());
+
+    await expect(resolveApiKey(undefined, undefined)).rejects.toThrow(
+      'EISDIR. Fix its permissions, or pass --api-key or set CURRENTS_API_KEY; in CI, run `currents ci auth get-api-token`'
+    );
+  });
+
   it('is undefined without a login', async () => {
     expect(await resolveApiKey(undefined, undefined)).toEqual({
       apiKey: undefined,
@@ -576,6 +584,18 @@ describe('commands with the stored login', () => {
       'Scopes:       openid offline_access projects:read results:read'
     );
     expect(output).not.toContain('stored-at');
+  });
+
+  it('currents whoami says when CURRENTS_API_KEY is used instead of the login', async () => {
+    await login();
+    vi.stubEnv('CURRENTS_API_KEY', 'env-key');
+
+    await handleWhoami();
+
+    expect(output).toContain('Organization: Acme (o1), admin');
+    expect(output).toContain(
+      'CURRENTS_API_KEY is set: `currents api` and `currents run get` use it instead of this login.'
+    );
   });
 
   it('currents whoami refreshes the login when the API answers 401', async () => {

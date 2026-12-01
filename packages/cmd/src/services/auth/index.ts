@@ -5,6 +5,7 @@ import readline from 'readline';
 import { setTimeout as sleep } from 'timers/promises';
 import { getAuthHeaders, toApiError } from '../../api';
 import { ClientType, getClient } from '../../http/client';
+import { sharedConfigKeys } from '../../config/keys';
 import { requireRestAPIBaseUrl } from '../../http/httpConfig';
 import { isHttpError } from '../../http/send';
 import {
@@ -186,6 +187,9 @@ export async function handleLogin({
   timeoutSeconds?: number;
 }) {
   const apiUrl = getApiUrl();
+  // Before the browser opens: tokens the server issued and the CLI cannot
+  // save would stay valid on the server.
+  await assertCredentialsWritable();
   const previous = await readCredentials().catch(() => null);
   if (previous && new URL(previous.apiUrl).origin !== new URL(apiUrl).origin) {
     warn(
@@ -235,6 +239,17 @@ export async function handleLogin({
   }
   success(`Logged in to ${removeAuthFromUrl(apiUrl)}`);
   info(`Credentials saved to ${getCredentialsPath()}`);
+  warnIfApiKeySet();
+}
+
+/** A project .env often sets CURRENTS_API_KEY, which wins over the login. */
+function warnIfApiKeySet() {
+  const { env } = sharedConfigKeys.apiKey;
+  if (process.env[env]?.trim()) {
+    warn(
+      `${env} is set: \`currents api\` and \`currents run get\` use it instead of this login.`
+    );
+  }
 }
 
 /**
@@ -310,4 +325,5 @@ export async function handleWhoami() {
     `Scopes:       ${credentials.scope ?? '(unknown)'}`,
   ];
   lines.forEach((line) => info(printable(line)));
+  warnIfApiKeySet();
 }

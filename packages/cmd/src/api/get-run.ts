@@ -30,7 +30,7 @@ export async function getRun(
   try {
     debug('Run params: %o', params);
 
-    return makeRequest<GetRunResponse>(
+    return await makeRequest<GetRunResponse>(
       ClientType.REST_API,
       {
         url: `v1/runs/find`,

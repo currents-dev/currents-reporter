@@ -127,3 +127,25 @@ it('says when it cannot open the browser', async () => {
     'Could not open a browser (spawn xdg-open ENOENT). Open the link above yourself.'
   );
 });
+
+it('fails before opening the browser when the login cannot be saved', async () => {
+  const file = path.join(configDir, 'file');
+  await fs.writeFile(file, '');
+  vi.stubEnv('CURRENTS_CONFIG_DIR', path.join(file, 'currents'));
+
+  await expect(handleLogin({ browser: false })).rejects.toThrow(
+    /is not writable \(ENOTDIR\)/
+  );
+  expect(authorize).not.toHaveBeenCalled();
+});
+
+it('says when CURRENTS_API_KEY will be used instead of the login', async () => {
+  vi.stubEnv('CURRENTS_API_KEY', 'env-key');
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+  await handleLogin({ browser: false });
+
+  expect(log.mock.calls.flat().join('\n')).toContain(
+    'CURRENTS_API_KEY is set: `currents api` and `currents run get` use it instead of this login.'
+  );
+});

@@ -5,6 +5,7 @@ import {
 } from '@commander-js/extra-typings';
 import { sharedConfigKeys } from '../../config/keys';
 import { getLoginCredentials } from '../../services/auth';
+import { CredentialsReadError } from '../../services/auth/credentials';
 import {
   ApiRequestOptions,
   Field,
@@ -114,7 +115,18 @@ export async function resolveApiKey(
 ): Promise<{ apiKey?: string; fromLogin: boolean }> {
   const configured = getConfiguredApiKey(apiKey, apiKeySource);
   if (configured) return { apiKey: configured, fromLogin: false };
-  const login = await getLoginCredentials();
+  let login;
+  try {
+    login = await getLoginCredentials();
+  } catch (e) {
+    if (e instanceof CredentialsReadError) {
+      const { cli, env } = sharedConfigKeys.apiKey;
+      throw new Error(
+        `${e.message}. Fix its permissions, or pass ${cli} or set ${env}; in CI, run \`currents ci auth get-api-token\` and set ${env} to its output`
+      );
+    }
+    throw e;
+  }
   return { apiKey: login?.accessToken, fromLogin: !!login };
 }
 

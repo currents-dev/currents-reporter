@@ -55,6 +55,8 @@ const isLogin = (
   typeof login.accessToken === 'string' &&
   typeof login.expiresAt === 'number';
 
+export class CredentialsReadError extends Error {}
+
 /** Null when there is no file, or it does not hold a login. */
 export async function readCredentials(): Promise<OAuthCredentials | null> {
   const file = getCredentialsPath();
@@ -66,7 +68,9 @@ export async function readCredentials(): Promise<OAuthCredentials | null> {
     if (code === 'ENOENT' || code === 'ENOTDIR') {
       return null;
     }
-    throw new Error(`Could not read the login in ${file}: ${code ?? message}`);
+    throw new CredentialsReadError(
+      `Could not read the login in ${file}: ${code ?? message}`
+    );
   }
   let login: Partial<OAuthCredentials> | undefined;
   try {
@@ -106,16 +110,17 @@ export async function writeCredentials(login: OAuthCredentials) {
 }
 
 /**
- * Throws when credentials.json cannot be replaced, as when its directory is
- * mounted read-only.
+ * Creates the directory of credentials.json, and throws when the file cannot
+ * be replaced there, as when the directory is mounted read-only.
  */
 export async function assertCredentialsWritable() {
   const dir = path.dirname(getCredentialsPath());
   try {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
     await access(dir, constants.W_OK);
   } catch (e) {
     throw new Error(
-      `Cannot refresh the stored login: ${dir} is not writable (${(e as NodeJS.ErrnoException).code}), so the refreshed login could not be saved. Make it writable, or use an API key.`
+      `${dir} is not writable (${(e as NodeJS.ErrnoException).code}), so the login cannot be saved in it. Make it writable, or use an API key.`
     );
   }
 }
