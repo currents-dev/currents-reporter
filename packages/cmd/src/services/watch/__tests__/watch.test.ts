@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getClient } from '../../../http/client';
+import { OAuthEndpointError, OAuthLoginError } from '../../auth/oauth';
 import type { TerminalRunEvent } from '../events';
 import { runEndStatus, watchRun, type WithApiKey } from '../index';
 import type { TestRecord } from '../records';
 import {
   readRunStream,
+  RunStreamUnavailable,
   RunStreamRefused,
+  RunStreamUnreachable,
   type RunStreamEvent,
 } from '../stream';
+import { HttpError } from '../../../http/send';
 
 vi.mock('../stream', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../stream')>()),
@@ -100,105 +104,116 @@ describe('watchRun', () => {
     ]);
   });
 
-  describe('with streams the server closes after 4 minutes', () => {
-    beforeEach(() => {
-      vi.useFakeTimers({ toFake: ['Date'] });
-    });
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    /** Each call of `readRunStream` sends the next list of events over 4 minutes. */
-    const longStreams = (...connections: RunStreamEvent[][]) =>
-      vi
-        .mocked(readRunStream)
-        .mockImplementation(async (_key, _run, onEvent) => {
-          (connections.shift() ?? []).forEach(onEvent);
-          vi.setSystemTime(Date.now() + 240_000);
-        });
-
-    it('reconnects a second later, and reports nothing twice', async () => {
-      longStreams(
-        [
-          {
-            event: 'snapshot',
-            data: { ...running, records: [record('a', true)] },
-          },
-        ],
-        [
-          {
-            event: 'snapshot',
-            data: {
-              ...running,
-              records: [record('a', true), record('b', true)],
-            },
-          },
-          {
-            event: 'runEnd',
-            data: { status: 'FAILED', completionState: 'CANCELED' },
-          },
-        ]
-      );
-      const sleep = vi.fn((_ms: number) => Promise.resolve());
-      const events: TerminalRunEvent[] = [];
-      await watchRun(getKey, 'run1', (e) => events.push(e), sleep);
-      expect(readRunStream).toHaveBeenCalledTimes(2);
-      expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([1_000]);
-      expect(events.filter((e) => e.type === 'testEnd')).toHaveLength(2);
-      expect(events[events.length - 1]).toEqual({
-        type: 'runEnd',
-        status: 'cancelled',
-      });
-    });
-
-    it('asks for the API key again before each connection', async () => {
-      longStreams(
-        [{ event: 'snapshot', data: { ...running, records: [] } }],
-        [
-          {
-            event: 'runEnd',
-            data: { status: 'PASSED', completionState: 'COMPLETE' },
-          },
-        ]
-      );
-      const keys = ['key-1', 'key-2', 'key-3'];
-      await watchRun(
-        keyed(() => Promise.resolve(keys.shift()!)),
-        'run1',
-        () => {},
-        noSleep
-      );
-      expect(request.mock.calls[0][0].headers).toEqual({
-        Authorization: 'Bearer key-1',
-      });
-      expect(vi.mocked(readRunStream).mock.calls.map((c) => c[0])).toEqual([
-        'key-2',
-        'key-3',
-      ]);
+  it('reconnects when the server closes the stream, and reports nothing twice', async () => {
+    streams(
+      [
+        {
+          event: 'snapshot',
+          data: { ...running, records: [record('a', true)] },
+        },
+      ],
+      new Error('socket hang up'),
+      [
+        {
+          event: 'snapshot',
+          data: { ...running, records: [record('a', true), record('b', true)] },
+        },
+        {
+          event: 'runEnd',
+          data: { status: 'FAILED', completionState: 'CANCELED' },
+        },
+      ]
+    );
+    const events: TerminalRunEvent[] = [];
+    await watchRun(getKey, 'run1', (e) => events.push(e), noSleep);
+    expect(readRunStream).toHaveBeenCalledTimes(3);
+    expect(events.filter((e) => e.type === 'testEnd')).toHaveLength(2);
+    expect(events[events.length - 1]).toEqual({
+      type: 'runEnd',
+      status: 'cancelled',
     });
   });
 
-  it('ends with the error of a failed connection', async () => {
+  it('says on stderr once that the stream was lost, and when it is back', async () => {
+    const stderr: string[] = [];
+    const error = vi
+      .spyOn(console, 'error')
+      .mockImplementation((...args) => stderr.push(args.join(' ')));
+    try {
+      streams(new Error('socket hang up'), new Error('ECONNRESET'), [
+        {
+          event: 'runEnd',
+          data: { status: 'PASSED', completionState: 'COMPLETE' },
+        },
+      ]);
+      await watchRun(getKey, 'run1', () => {}, noSleep);
+    } finally {
+      error.mockRestore();
+    }
+    expect(stderr.map((line) => line.replace(/\u001b\[\d+m/g, ''))).toEqual([
+      ' WARNING  Lost the run stream (socket hang up), reconnecting…',
+      'Reconnected to the run stream',
+    ]);
+  });
+
+  it('asks for the API key again before each connection', async () => {
+    streams(new Error('socket hang up'), [
+      {
+        event: 'runEnd',
+        data: { status: 'PASSED', completionState: 'COMPLETE' },
+      },
+    ]);
+    const keys = ['key-1', 'key-2', 'key-3'];
+    await watchRun(
+      keyed(() => Promise.resolve(keys.shift()!)),
+      'run1',
+      () => {},
+      noSleep
+    );
+    expect(request.mock.calls[0][0].headers).toEqual({
+      Authorization: 'Bearer key-1',
+    });
+    expect(vi.mocked(readRunStream).mock.calls.map((c) => c[0])).toEqual([
+      'key-2',
+      'key-3',
+    ]);
+  });
+
+  it('gives up after failed connections in a row', async () => {
     vi.mocked(readRunStream).mockRejectedValue(new Error('ECONNREFUSED'));
     await expect(watchRun(getKey, 'run1', () => {}, noSleep)).rejects.toThrow(
       'ECONNREFUSED'
     );
-    expect(readRunStream).toHaveBeenCalledTimes(1);
+    expect(readRunStream).toHaveBeenCalledTimes(5);
   });
 
-  it('ends when a stream closes with no events', async () => {
-    streams([]);
-    await expect(watchRun(getKey, 'run1', () => {}, noSleep)).rejects.toThrow(
+  it('backs off and gives up when 2xx streams close with no events', async () => {
+    streams([], [], [], [], []);
+    const sleep = vi.fn((_ms: number) => Promise.resolve());
+    await expect(watchRun(getKey, 'run1', () => {}, sleep)).rejects.toThrow(
       'The run stream closed with no events'
     );
-    expect(readRunStream).toHaveBeenCalledTimes(1);
+    expect(readRunStream).toHaveBeenCalledTimes(5);
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([
+      2_000, 4_000, 8_000, 15_000,
+    ]);
   });
 
-  it('ends when a stream closes soon after its snapshot', async () => {
+  it('does not retry a refused login', async () => {
     streams([{ event: 'snapshot', data: { ...running, records: [] } }]);
-    await expect(watchRun(getKey, 'run1', () => {}, noSleep)).rejects.toThrow(
-      'The run stream closed before the run ended'
-    );
+    const keys = [
+      () => Promise.resolve('key'),
+      () => Promise.resolve('key'),
+      () => Promise.reject(new OAuthLoginError('The login was revoked')),
+    ];
+    await expect(
+      watchRun(
+        keyed(() => keys.shift()!()),
+        'run1',
+        () => {},
+        noSleep
+      )
+    ).rejects.toThrow('The login was revoked');
     expect(readRunStream).toHaveBeenCalledTimes(1);
   });
 
@@ -214,6 +229,31 @@ describe('watchRun', () => {
     expect(readRunStream).not.toHaveBeenCalled();
   });
 
+  it('retries when the API key cannot be read for another reason', async () => {
+    streams([
+      {
+        event: 'runEnd',
+        data: { status: 'PASSED', completionState: 'COMPLETE' },
+      },
+    ]);
+    const keys = [
+      () => Promise.resolve('key'),
+      () => Promise.reject(new Error('getaddrinfo ENOTFOUND')),
+      () => Promise.resolve('key'),
+    ];
+    const events: TerminalRunEvent[] = [];
+    await watchRun(
+      keyed(() => keys.shift()!()),
+      'run1',
+      (e) => events.push(e),
+      noSleep
+    );
+    expect(events[events.length - 1]).toEqual({
+      type: 'runEnd',
+      status: 'passed',
+    });
+  });
+
   it('ends a run that has no stored status without a status', async () => {
     streams([
       {
@@ -226,6 +266,256 @@ describe('watchRun', () => {
     await watchRun(getKey, 'run1', (e) => events.push(e), noSleep);
     expect(readRunStream).toHaveBeenCalledTimes(1);
     expect(events[events.length - 1]).toEqual({ type: 'runEnd' });
+  });
+
+  it('gives up when streams close soon after their snapshot', async () => {
+    const snapshot: RunStreamEvent = {
+      event: 'snapshot',
+      data: { ...running, records: [] },
+    };
+    streams([snapshot], [snapshot], [snapshot], [snapshot], [snapshot]);
+    await expect(watchRun(getKey, 'run1', () => {}, noSleep)).rejects.toThrow(
+      'The run stream closed before the run ended'
+    );
+    expect(readRunStream).toHaveBeenCalledTimes(5);
+  });
+
+  it('waits a second before it reconnects to a stream the server closed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const longStream = async (onEvent: (e: RunStreamEvent) => void) => {
+        onEvent({ event: 'snapshot', data: { ...running, records: [] } });
+        vi.setSystemTime(Date.now() + 240_000);
+      };
+      vi.mocked(readRunStream).mockImplementation(
+        async (_key, _run, onEvent) => {
+          if (vi.mocked(readRunStream).mock.calls.length > 6) {
+            onEvent({
+              event: 'runEnd',
+              data: { status: 'PASSED', completionState: 'COMPLETE' },
+            });
+            return;
+          }
+          await longStream(onEvent);
+        }
+      );
+      const sleep = vi.fn((_ms: number) => Promise.resolve());
+      await watchRun(getKey, 'run1', () => {}, sleep);
+      expect(readRunStream).toHaveBeenCalledTimes(7);
+      expect(sleep.mock.calls.map(([ms]) => ms)).toEqual(Array(6).fill(1_000));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('when no request gets an answer', () => {
+    // `sleep` moves the clock instead of waiting.
+    const clockSleep = vi.fn(async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    });
+    const unreachable = new RunStreamUnreachable(
+      'Could not reach the run stream: getaddrinfo ENOTFOUND api.example.test'
+    );
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      clockSleep.mockClear();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('keeps trying for 5 minutes, 15 seconds apart at most', async () => {
+      vi.mocked(readRunStream).mockRejectedValue(unreachable);
+      const start = Date.now();
+      await expect(
+        watchRun(getKey, 'run1', () => {}, clockSleep)
+      ).rejects.toThrow(unreachable.message);
+      const delays = clockSleep.mock.calls.map(([ms]) => ms);
+      expect(delays.slice(0, 4)).toEqual([2_000, 4_000, 8_000, 15_000]);
+      expect(Math.max(...delays)).toBe(15_000);
+      expect(Date.now() - start).toBeGreaterThanOrEqual(5 * 60_000);
+      expect(Date.now() - start).toBeLessThan(5 * 60_000 + 15_000);
+    });
+
+    it('keeps trying for 5 minutes while the server has too many streams', async () => {
+      vi.mocked(readRunStream).mockRejectedValue(
+        new RunStreamUnavailable(
+          'Currents answered 429 to the run stream',
+          undefined
+        )
+      );
+      const start = Date.now();
+      await expect(
+        watchRun(getKey, 'run1', () => {}, clockSleep)
+      ).rejects.toThrow('429');
+      expect(vi.mocked(readRunStream).mock.calls.length).toBeGreaterThan(5);
+      expect(Date.now() - start).toBeGreaterThanOrEqual(5 * 60_000);
+    });
+
+    it('outlasts a deploy that answers 503 for a minute', async () => {
+      streams(
+        ...Array(8).fill(
+          new RunStreamUnavailable(
+            'Currents answered 503 to the run stream',
+            undefined
+          )
+        ),
+        [
+          {
+            event: 'runEnd',
+            data: { status: 'PASSED', completionState: 'COMPLETE' },
+          },
+        ]
+      );
+      expect(await watchRun(getKey, 'run1', () => {}, clockSleep)).toBe(
+        'passed'
+      );
+      expect(readRunStream).toHaveBeenCalledTimes(9);
+    });
+
+    it('waits as long as Retry-After asks, up to a minute', async () => {
+      streams(
+        new RunStreamUnavailable('429', 30_000),
+        new RunStreamUnavailable('429', 3_600_000),
+        [
+          {
+            event: 'runEnd',
+            data: { status: 'PASSED', completionState: 'COMPLETE' },
+          },
+        ]
+      );
+      await watchRun(getKey, 'run1', () => {}, clockSleep);
+      expect(clockSleep.mock.calls.map(([ms]) => ms)).toEqual([30_000, 60_000]);
+    });
+
+    it('goes on when the network comes back', async () => {
+      streams(...Array(10).fill(unreachable), [
+        {
+          event: 'runEnd',
+          data: { status: 'PASSED', completionState: 'COMPLETE' },
+        },
+      ]);
+      const events: TerminalRunEvent[] = [];
+      await watchRun(getKey, 'run1', (e) => events.push(e), clockSleep);
+      expect(readRunStream).toHaveBeenCalledTimes(11);
+      expect(events[events.length - 1]).toEqual({
+        type: 'runEnd',
+        status: 'passed',
+      });
+    });
+
+    it('keeps trying when a token refresh gets no answer', async () => {
+      streams([
+        {
+          event: 'runEnd',
+          data: { status: 'PASSED', completionState: 'COMPLETE' },
+        },
+      ]);
+      const noAnswer = new HttpError('getaddrinfo ENOTFOUND', 'ENOTFOUND', {
+        method: 'get',
+        url: 'https://api.example.test/.well-known/oauth-authorization-server',
+      });
+      let calls = 0;
+      const getApiKey = () =>
+        ++calls === 1 || calls > 8
+          ? Promise.resolve('key')
+          : Promise.reject(noAnswer);
+      await watchRun(keyed(getApiKey), 'run1', () => {}, clockSleep);
+      expect(calls).toBe(9);
+    });
+
+    it.each([
+      [
+        'no answer to the token request',
+        new OAuthEndpointError(
+          '/api/auth/oauth2/token failed: ETIMEDOUT',
+          undefined,
+          'ETIMEDOUT'
+        ),
+      ],
+      [
+        'a 502 to the token request',
+        new OAuthEndpointError(
+          '/api/auth/oauth2/token answered HTTP 502',
+          502,
+          'ERR_BAD_RESPONSE'
+        ),
+      ],
+      [
+        'a 429 to the token request',
+        new OAuthEndpointError(
+          '/api/auth/oauth2/token answered HTTP 429',
+          429,
+          'ERR_BAD_REQUEST'
+        ),
+      ],
+      [
+        'a 503 to discovery',
+        new HttpError(
+          'Request failed with status code 503',
+          'ERR_BAD_RESPONSE',
+          {
+            method: 'get',
+            url: 'https://api.example.test/.well-known/oauth-authorization-server',
+          },
+          {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: {},
+            data: {},
+          }
+        ),
+      ],
+    ])(
+      'keeps trying when a token refresh fails with %s',
+      async (_name, error) => {
+        streams([
+          {
+            event: 'runEnd',
+            data: { status: 'PASSED', completionState: 'COMPLETE' },
+          },
+        ]);
+        let calls = 0;
+        const getApiKey = () =>
+          ++calls === 1 || calls > 8
+            ? Promise.resolve('key')
+            : Promise.reject(error);
+        await watchRun(keyed(getApiKey), 'run1', () => {}, clockSleep);
+        expect(calls).toBe(9);
+      }
+    );
+  });
+
+  it.each([
+    [
+      'a 400 to the token request',
+      new OAuthEndpointError(
+        '/api/auth/oauth2/token answered HTTP 400: invalid_request',
+        400,
+        'ERR_BAD_REQUEST'
+      ),
+    ],
+    [
+      'a 404 to discovery',
+      new HttpError(
+        'Request failed with status code 404',
+        'ERR_BAD_REQUEST',
+        {
+          method: 'get',
+          url: 'https://api.example.test/.well-known/oauth-authorization-server',
+        },
+        { status: 404, statusText: 'Not Found', headers: {}, data: {} }
+      ),
+    ],
+  ])('counts %s toward the failed connections', async (_name, refused) => {
+    let calls = 0;
+    const getApiKey = () =>
+      ++calls === 1 ? Promise.resolve('key') : Promise.reject(refused);
+    await expect(
+      watchRun(keyed(getApiKey), 'run1', () => {}, noSleep)
+    ).rejects.toBe(refused);
+    expect(calls).toBe(6);
   });
 
   it('refuses a Cypress run before it opens the stream', async () => {

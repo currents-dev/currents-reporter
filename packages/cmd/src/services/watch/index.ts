@@ -1,11 +1,36 @@
+import { debug as _debug } from '@debug';
+import { dim, warnOnStderr } from '@logger';
 import { getAuthHeaders } from '../../api/auth';
 import { ClientType, getClient } from '../../http/client';
+import { MAX_RETRY_AFTER_MS } from '../../http/httpRetry';
+import { isHttpError } from '../../http/send';
+import { OAuthEndpointError, OAuthLoginError } from '../auth/oauth';
 import type { RunEndStatus, TerminalRunEvent } from './events';
 import { RecordEvents } from './records';
-import { readRunStream, type StreamRun } from './stream';
+import {
+  readRunStream,
+  RunStreamUnavailable,
+  RunStreamRefused,
+  RunStreamUnreachable,
+  type StreamRun,
+} from './stream';
 
-/** The wait before reconnecting to a stream the server closed. */
-const RECONNECT_DELAY_MS = 1_000;
+const debug = _debug.extend('watch');
+
+/** Connections in a row that the server answered but failed, before `watch` gives up. */
+const MAX_FAILED_CONNECTIONS = 5;
+/**
+ * How long `watch` keeps trying when no request gets an answer, so that it
+ * outlasts a laptop waking up or a change of Wi-Fi or VPN, or while the server
+ * is unavailable (`RunStreamUnavailable`).
+ */
+const MAX_WAITING_MS = 5 * 60_000;
+/**
+ * The wait before reconnecting after the n-th failed connection in a row, and
+ * after a stream the server closed (n = 0).
+ */
+const reconnectDelayMs = (failures: number) =>
+  Math.min(1_000 * 2 ** failures, 15_000);
 /**
  * A stream that closes sooner fails, even when it sent events. The server
  * closes a stream after 4 minutes (`MAX_STREAM_MS` in the API's
@@ -34,6 +59,9 @@ export type WithApiKey = <T>(
  * status the run ended with. The server
  * closes a stream after a few minutes; each new connection starts with a
  * snapshot of every record, of which `RecordEvents` reports only what changed.
+ *
+ * An error of `withApiKey` is retried like a failed connection, unless it is
+ * an `OAuthLoginError`.
  */
 export async function watchRun(
   withApiKey: WithApiKey,
@@ -59,34 +87,98 @@ export async function watchRun(
   const records = new RecordEvents();
   let ended = false;
   let endStatus: RunEndStatus | undefined;
+  // Failed connections in a row: they set the wait before the next one.
+  let failures = 0;
+  // Of them, the ones the server answered, other than as unavailable.
+  let answeredFailures = 0;
+  let waitingSince: number | undefined;
+  const resetFailures = () => {
+    failures = answeredFailures = 0;
+    waitingSince = undefined;
+  };
+  // A line on stderr said the stream was lost; stdout has only the run.
+  let reconnecting = false;
   while (!ended) {
     let received = false;
     const openedAt = Date.now();
-    await withApiKey((apiKey) =>
-      readRunStream(apiKey, runId, (message) => {
-        received = true;
-        if (message.event === 'runEnd') {
-          ended = true;
-          endStatus = runEndStatus(message.data);
-        } else if (
-          message.event === 'snapshot' ||
-          message.event === 'records'
-        ) {
-          message.data.records.forEach((record) =>
-            records.next(record).forEach(emit)
-          );
-        }
-      })
-    );
-    if (ended) break;
-    if (!received) throw new Error('The run stream closed with no events');
-    if (Date.now() - openedAt < MIN_STREAM_MS) {
-      throw new Error('The run stream closed before the run ended');
+    const isLongStream = () => Date.now() - openedAt >= MIN_STREAM_MS;
+    try {
+      await withApiKey((apiKey) =>
+        readRunStream(apiKey, runId, (message) => {
+          received = true;
+          if (reconnecting) {
+            reconnecting = false;
+            console.error(dim('Reconnected to the run stream'));
+          }
+          if (message.event === 'runEnd') {
+            ended = true;
+            endStatus = runEndStatus(message.data);
+          } else if (
+            message.event === 'snapshot' ||
+            message.event === 'records'
+          ) {
+            message.data.records.forEach((record) =>
+              records.next(record).forEach(emit)
+            );
+          }
+        })
+      );
+      if (ended) break;
+      if (!received) throw new Error('The run stream closed with no events');
+      if (!isLongStream()) {
+        throw new Error('The run stream closed before the run ended');
+      }
+      resetFailures();
+      await sleep(reconnectDelayMs(0));
+    } catch (e) {
+      if (e instanceof RunStreamRefused || e instanceof OAuthLoginError) {
+        throw e;
+      }
+      // A stream that delivered events for a while before failing starts the
+      // count again.
+      if (received && isLongStream()) resetFailures();
+      failures += 1;
+      if (isUnavailable(e)) {
+        waitingSince ??= Date.now();
+        if (Date.now() - waitingSince >= MAX_WAITING_MS) throw e;
+      } else if (++answeredFailures >= MAX_FAILED_CONNECTIONS) {
+        throw e;
+      }
+      debug('Run stream failed, reconnecting: %o', e);
+      if (!reconnecting) {
+        reconnecting = true;
+        warnOnStderr(
+          `Lost the run stream (${(e as Error).message}), reconnecting…`
+        );
+      }
+      const retryAfterMs =
+        e instanceof RunStreamUnavailable ? e.retryAfterMs : 0;
+      await sleep(
+        Math.min(
+          Math.max(retryAfterMs ?? 0, reconnectDelayMs(failures)),
+          MAX_RETRY_AFTER_MS
+        )
+      );
     }
-    await sleep(RECONNECT_DELAY_MS);
   }
   emit({ type: 'runEnd', status: endStatus });
   return endStatus;
+}
+
+/**
+ * The server did not answer, or answered with a status that can change on a
+ * retry: 429, or 5xx. A token refresh fails with an HttpError from discovery,
+ * or with an OAuthEndpointError from the token request.
+ */
+function isUnavailable(e: unknown) {
+  if (e instanceof RunStreamUnreachable || e instanceof RunStreamUnavailable) {
+    return true;
+  }
+  let status: number | undefined;
+  if (isHttpError(e)) status = e.response?.status;
+  else if (e instanceof OAuthEndpointError) status = e.status;
+  else return false;
+  return status === undefined || status === 429 || status >= 500;
 }
 
 async function getRestRun(apiKey: string, runId: string) {

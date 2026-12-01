@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   eventReader,
   readRunStream,
+  RunStreamUnavailable,
   RunStreamRefused,
+  RunStreamUnreachable,
   type RunStreamEvent,
 } from '../stream';
 
@@ -96,11 +98,36 @@ describe('readRunStream', () => {
   });
 
   it.each([
+    ['30', 30_000],
+    [null, undefined],
+  ])(
+    'answers 429 with Retry-After %o as unavailable',
+    async (retryAfter, ms) => {
+      mocks.fetch.mockResolvedValue({
+        ok: false,
+        status: 429,
+        headers: new Headers(retryAfter ? { 'retry-after': retryAfter } : {}),
+        body: null,
+        text: async () =>
+          '{"error":"Too many open run streams. Close a stream or try again later."}',
+      });
+      const error = await readRunStream('key', 'run1', () => {}).catch(
+        (e) => e
+      );
+      expect(error).toBeInstanceOf(RunStreamUnavailable);
+      expect(error.retryAfterMs).toBe(ms);
+    }
+  );
+
+  it.each([
     [404, RunStreamRefused],
     [401, RunStreamRefused],
     [302, RunStreamRefused],
-    [429, Error],
-    [503, Error],
+    [429, RunStreamUnavailable],
+    [502, RunStreamUnavailable],
+    [503, RunStreamUnavailable],
+    [504, RunStreamUnavailable],
+    [500, Error],
   ])('answers %d with %o', async (status, type) => {
     mocks.fetch.mockResolvedValue({
       ok: false,
@@ -139,6 +166,24 @@ describe('eventReader', () => {
     expect(blocks).toEqual([]);
     read('\n');
     expect(blocks).toEqual(['event: a\ndata: 1']);
+  });
+});
+
+describe('readRunStream without a connection', () => {
+  const fetchFailed = (cause: object) =>
+    Object.assign(new TypeError('fetch failed'), { cause });
+
+  it.each([
+    [
+      { message: 'getaddrinfo ENOTFOUND api.example.test', code: 'ENOTFOUND' },
+      'getaddrinfo ENOTFOUND api.example.test',
+    ],
+    [{ message: '', code: 'ECONNREFUSED' }, 'ECONNREFUSED'],
+  ])('names the reason of %o', async (cause, reason) => {
+    mocks.fetch.mockRejectedValue(fetchFailed(cause));
+    const error = await readRunStream('key', 'run1', () => {}).catch((e) => e);
+    expect(error).toBeInstanceOf(RunStreamUnreachable);
+    expect(error.message).toBe(`Could not reach the run stream: ${reason}`);
   });
 });
 
@@ -182,6 +227,52 @@ describe('readRunStream against a server', () => {
     await readRunStream('key', 'run1', (e) => events.push(e));
     expect(events.map((e) => e.event)).toEqual(['runEnd']);
     expect(authorization).toEqual(['Bearer key']);
+  });
+
+  it('fails when the server sends nothing for the idle timeout', async () => {
+    handler = (_req, res) => startStream(res);
+    const events: RunStreamEvent[] = [];
+    await expect(
+      readRunStream('key', 'run1', (e) => events.push(e), 300)
+    ).rejects.toThrow('The run stream sent nothing for 0.3 seconds');
+    expect(events.map((e) => e.event)).toEqual(['snapshot']);
+  });
+
+  it('fails when the server does not answer within the idle timeout', async () => {
+    handler = () => {};
+    const error = await readRunStream('key', 'run1', () => {}, 300).catch(
+      (e) => e
+    );
+    expect(error).toBeInstanceOf(RunStreamUnreachable);
+    expect(error.message).toBe('The run stream sent nothing for 0.3 seconds');
+  });
+
+  it('keeps a stream open while heartbeats arrive', async () => {
+    handler = (_req, res) => {
+      startStream(res);
+      const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 50);
+      setTimeout(() => {
+        clearInterval(heartbeat);
+        res.end(
+          'event: runEnd\ndata: {"status":"PASSED","completionState":"COMPLETE"}\n\n'
+        );
+      }, 1_000);
+    };
+    const events: RunStreamEvent[] = [];
+    await readRunStream('key', 'run1', (e) => events.push(e), 300);
+    expect(events.map((e) => e.event)).toEqual(['snapshot', 'runEnd']);
+  });
+
+  it('names the reason when the connection closes during the stream', async () => {
+    handler = (_req, res) => {
+      startStream(res);
+      setTimeout(() => res.socket?.destroy(), 50);
+    };
+    const events: RunStreamEvent[] = [];
+    await expect(
+      readRunStream('key', 'run1', (e) => events.push(e))
+    ).rejects.toThrow('The run stream failed: other side closed');
+    expect(events.map((e) => e.event)).toEqual(['snapshot']);
   });
 
   it('refuses a 2xx answer that is not an event stream', async () => {
