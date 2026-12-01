@@ -37,17 +37,17 @@ export const getCredentialsPath = () =>
     'credentials.json'
   );
 
-/** Null when the file is missing or is not JSON. */
+/** Null when there is no file or it is not JSON. */
 export async function readCredentials(): Promise<OAuthCredentials | null> {
   const file = getCredentialsPath();
   let content: string;
   try {
     content = await readFile(file, 'utf-8');
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+    const { code, message } = e as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
       return null;
     }
-    const { code, message } = e as NodeJS.ErrnoException;
     throw new Error(`Could not read the login in ${file}: ${code ?? message}`);
   }
   try {

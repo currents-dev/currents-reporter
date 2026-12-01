@@ -177,6 +177,10 @@ describe('credentials', () => {
 
   it('reads no login from a missing or broken file', async () => {
     expect(await readCredentials()).toBeNull();
+    vi.stubEnv('CURRENTS_CONFIG_DIR', path.join(configDir, 'file'));
+    await fs.writeFile(path.join(configDir, 'file'), '');
+    expect(await readCredentials()).toBeNull();
+    vi.stubEnv('CURRENTS_CONFIG_DIR', configDir);
     await fs.writeFile(getCredentialsPath(), 'not json');
     expect(await readCredentials()).toBeNull();
     await deleteCredentials();
