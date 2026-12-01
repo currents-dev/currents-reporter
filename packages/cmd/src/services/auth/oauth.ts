@@ -1,6 +1,7 @@
 import { debug as _debug } from '@debug';
 import { redactSecret } from '@lib';
 import { spawn } from 'child_process';
+import { escape } from 'lodash';
 import { createHash, randomBytes } from 'crypto';
 import http from 'http';
 import { AddressInfo } from 'net';
@@ -170,7 +171,8 @@ export function canOpenBrowser(env = process.env, platform = process.platform) {
   return Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
 }
 
-function openBrowser(url: string) {
+/** `onError` runs when the opener cannot be started, as without `xdg-open`. */
+export function openBrowser(url: string, onError: (e: Error) => void) {
   const command =
     process.platform === 'darwin'
       ? 'open'
@@ -179,15 +181,12 @@ function openBrowser(url: string) {
         : 'xdg-open';
   try {
     spawn(command, [url], { detached: true, stdio: 'ignore' })
-      .on('error', (e) => debug('Could not open a browser: %o', e))
+      .on('error', onError)
       .unref();
   } catch (e) {
-    debug('Could not open a browser: %o', e);
+    onError(e as Error);
   }
 }
-
-const escapeHtml = (text: string) =>
-  text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const page = (title: string, body: string) =>
   `<!doctype html><html><head><title>${title}</title></head><body style="font-family:system-ui;padding:48px;text-align:center"><h2>${title}</h2><p>${body}</p></body></html>`;
@@ -221,7 +220,7 @@ async function startLoopback(state: string) {
         failed
           ? page(
               'Currents CLI was not authorized',
-              `${escapeHtml(failed)}. You can close this tab.`
+              `${escape(failed)}. You can close this tab.`
             )
           : page(
               'Currents CLI received the approval',
@@ -265,24 +264,32 @@ function toCredentials(
   };
 }
 
-/** The query of `text` when it is an address that carries `state`. */
-function pastedQuery(text: string, state: string) {
+/**
+ * The query of `text` when it is the address of the redirect back to
+ * `redirectUri` for this login. The sign-in and consent pages carry the same
+ * `state` in their address, but no `code` or `error`.
+ */
+function pastedQuery(text: string, redirectUri: string, state: string) {
   const address = text.trim();
   if (!URL.canParse(address)) return undefined;
-  const query = new URL(address).searchParams;
-  return query.get('state') === state ? query : undefined;
+  const url = new URL(address);
+  const query = url.searchParams;
+  return url.pathname === new URL(redirectUri).pathname &&
+    query.get('state') === state &&
+    (query.has('code') || query.has('error'))
+    ? query
+    : undefined;
 }
 
 /** Loopback authorization code flow with PKCE (RFC 8252, RFC 7636). */
 export async function authorize({
   apiUrl,
-  browser,
   onUrl,
   timeoutMs = LOGIN_TIMEOUT_MS,
   onPastedLine,
 }: {
   apiUrl: string;
-  browser: boolean;
+  /** Prints the link, or opens it in the browser. */
   onUrl: (url: string) => void;
   timeoutMs?: number;
   /**
@@ -312,15 +319,12 @@ export async function authorize({
     const url = `${metadata.authorization_endpoint}?${params}`;
     const pasted = new Promise<URLSearchParams>((resolve) =>
       onPastedLine?.((line) => {
-        const query = pastedQuery(line, state);
+        const query = pastedQuery(line, loopback.redirectUri, state);
         if (query) resolve(query);
         return !!query;
       })
     );
     onUrl(url);
-    if (browser) {
-      openBrowser(url);
-    }
 
     let timer: NodeJS.Timeout | undefined;
     const query = await Promise.race([

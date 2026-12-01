@@ -8,6 +8,7 @@ import { ClientType, getClient } from '../../http/client';
 import { requireRestAPIBaseUrl } from '../../http/httpConfig';
 import { isHttpError } from '../../http/send';
 import {
+  assertCredentialsWritable,
   deleteCredentials,
   getCredentialsPath,
   OAuthCredentials,
@@ -18,6 +19,7 @@ import {
   authorize,
   canOpenBrowser,
   OAuthLoginError,
+  openBrowser,
   printable,
   refresh,
   revoke,
@@ -64,9 +66,23 @@ async function readLoginForRestApi() {
 const expiresSoon = (credentials: OAuthCredentials) =>
   credentials.expiresAt - Date.now() <= REFRESH_MARGIN_MS;
 
+/**
+ * The refresh rotates the refresh token on the server. If the new one is not
+ * saved, the next command sends the old one, and Better Auth answers by
+ * deleting every `currents-cli` token of the user.
+ */
 async function refreshAndStore(credentials: OAuthCredentials) {
+  await assertCredentialsWritable();
   const refreshed = await refresh(credentials);
-  await writeCredentials(refreshed);
+  try {
+    await writeCredentials(refreshed);
+  } catch (e) {
+    // Without the old token in the file, the next command cannot send it.
+    await deleteCredentials().catch(() => {});
+    warn(
+      `Could not save the refreshed login: ${(e as Error).message}. Run "currents login" again before the next command.`
+    );
+  }
   return refreshed;
 }
 
@@ -126,17 +142,19 @@ export async function handleLogin({
       `This replaces the stored login for ${new URL(previous.apiUrl).origin} with one for ${new URL(apiUrl).origin}.`
     );
   }
-  const openBrowser = browser && canOpenBrowser();
-  // Over SSH the browser runs on another machine and cannot reach the
-  // listener on 127.0.0.1 here, so the person pastes the address instead.
-  const prompt =
-    !openBrowser && process.stdin.isTTY
-      ? readline.createInterface({ input: process.stdin })
-      : undefined;
+  const useBrowser = browser && canOpenBrowser();
+  // Over SSH, or when the browser cannot be opened here, the browser runs on
+  // another machine and cannot reach the listener on 127.0.0.1, so the person
+  // pastes the address instead.
+  const prompt = process.stdin.isTTY
+    ? readline.createInterface({ input: process.stdin })
+    : undefined;
+  const pasteHint = prompt
+    ? '\nIf the browser is on another machine, the page it shows after the approval does not load. Copy the address of that page and paste it here.'
+    : '';
   try {
     const credentials = await authorize({
       apiUrl,
-      browser: openBrowser,
       timeoutMs: timeoutSeconds ? timeoutSeconds * 1000 : undefined,
       onPastedLine:
         prompt &&
@@ -148,14 +166,18 @@ export async function handleLogin({
               );
             }
           })),
-      onUrl: (url) =>
+      onUrl: (url) => {
         info(
-          `${openBrowser ? 'Opened' : 'Open'} this link to log in to Currents:\n\n  ${printable(url)}\n\nWaiting for approval in the browser…${
-            prompt
-              ? '\nIf the browser is on another machine, the page it shows after the approval does not load. Copy the address of that page and paste it here.'
-              : ''
-          }`
-        ),
+          `${useBrowser ? 'Opening' : 'Open'} this link to log in to Currents:\n\n  ${printable(url)}\n\nWaiting for approval in the browser…${useBrowser ? '' : pasteHint}`
+        );
+        if (useBrowser) {
+          openBrowser(url, (e) =>
+            warn(
+              `Could not open a browser (${e.message}). Open the link above yourself.${pasteHint}`
+            )
+          );
+        }
+      },
     });
     await writeCredentials(credentials);
   } finally {

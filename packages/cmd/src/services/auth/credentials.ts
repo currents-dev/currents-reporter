@@ -1,5 +1,15 @@
 import { randomBytes } from 'crypto';
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
+import { constants } from 'fs';
+import {
+  access,
+  chmod,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'fs/promises';
 import os from 'os';
 import path from 'path';
 
@@ -76,8 +86,11 @@ export async function writeCredentials(login: OAuthCredentials) {
   const file = getCredentialsPath();
   const dir = path.dirname(file);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  // `mode` applies only to the directories `mkdir` creates.
-  await chmod(dir, 0o700);
+  // `mode` applies only to the directories `mkdir` creates. A directory of
+  // another user, such as a shared volume, keeps its mode: chmod would fail.
+  if ((await stat(dir)).uid === process.getuid?.()) {
+    await chmod(dir, 0o700);
+  }
   const content: CredentialsFile = { login };
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
   try {
@@ -89,6 +102,21 @@ export async function writeCredentials(login: OAuthCredentials) {
   } catch (e) {
     await rm(tmp, { force: true });
     throw e;
+  }
+}
+
+/**
+ * Throws when credentials.json cannot be replaced, as when its directory is
+ * mounted read-only.
+ */
+export async function assertCredentialsWritable() {
+  const dir = path.dirname(getCredentialsPath());
+  try {
+    await access(dir, constants.W_OK);
+  } catch (e) {
+    throw new Error(
+      `Cannot refresh the stored login: ${dir} is not writable (${(e as NodeJS.ErrnoException).code}), so the refreshed login could not be saved. Make it writable, or use an API key.`
+    );
   }
 }
 

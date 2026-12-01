@@ -126,7 +126,6 @@ describe('authorize', () => {
 
     const credentials = await authorize({
       apiUrl: server.url,
-      browser: false,
       onUrl: respondWith((params) => {
         authorizeParams = params;
         return {
@@ -165,7 +164,6 @@ describe('authorize', () => {
     let strayStatus = 0;
     const credentials = await authorize({
       apiUrl: server.url,
-      browser: false,
       onUrl: (url) => {
         const params = new URL(url).searchParams;
         const callback = new URL(params.get('redirect_uri')!);
@@ -192,7 +190,6 @@ describe('authorize', () => {
     await expect(
       authorize({
         apiUrl: server.url,
-        browser: false,
         onUrl: () => (printed = true),
       })
     ).rejects.toThrow(/authorization_endpoint at https:\/\/evil\.test/);
@@ -203,7 +200,6 @@ describe('authorize', () => {
     await expect(
       authorize({
         apiUrl: server.url,
-        browser: false,
         onUrl: respondWith((params) => ({
           code: 'c1',
           state: params.get('state')!,
@@ -218,7 +214,6 @@ describe('authorize', () => {
     await expect(
       authorize({
         apiUrl: server.url,
-        browser: false,
         onUrl: respondWith((params) => ({
           error: 'access_denied',
           error_description: 'no\u001b[2Jthanks',
@@ -236,7 +231,7 @@ describe('authorize', () => {
      */
     const paste = (
       answer: (params: URLSearchParams) => Record<string, string>,
-      lines: string[] = []
+      lines: (params: URLSearchParams) => string[] = () => []
     ) => {
       let listener: (line: string) => boolean = () => false;
       const accepted: boolean[] = [];
@@ -249,7 +244,7 @@ describe('authorize', () => {
           for (const [key, value] of Object.entries(answer(params))) {
             callback.searchParams.set(key, value);
           }
-          for (const line of [...lines, ` ${callback}`]) {
+          for (const line of [...lines(params), ` ${callback}`]) {
             accepted.push(listener(line));
           }
         },
@@ -259,7 +254,6 @@ describe('authorize', () => {
     it('exchanges the code of the pasted address', async () => {
       const credentials = await authorize({
         apiUrl: server.url,
-        browser: false,
         ...paste((params) => ({
           code: 'pasted',
           state: params.get('state')!,
@@ -274,12 +268,18 @@ describe('authorize', () => {
     it('keeps waiting after a line that is not the address of this login', async () => {
       const pasted = paste(
         (params) => ({ code: 'pasted', state: params.get('state')! }),
-        ['y', 'http://127.0.0.1:1/callback?code=old&state=other']
+        (params) => [
+          'y',
+          `${params.get('redirect_uri')}?code=old&state=other`,
+          // The sign-in and consent pages carry the state of the login too.
+          `https://app.test/oauth/consent?client_id=currents-cli&state=${params.get('state')}&code=x`,
+          `${params.get('redirect_uri')}?state=${params.get('state')}`,
+        ]
       );
 
-      await authorize({ apiUrl: server.url, browser: false, ...pasted });
+      await authorize({ apiUrl: server.url, ...pasted });
 
-      expect(pasted.accepted).toEqual([false, false, true]);
+      expect(pasted.accepted).toEqual([false, false, false, false, true]);
       expect(tokenForm().get('code')).toBe('pasted');
     });
   });
@@ -300,15 +300,14 @@ describe('authorize', () => {
     }) as never);
 
     await expect(
-      authorize({ apiUrl: server.url, browser: false, onUrl: () => {} })
+      authorize({ apiUrl: server.url, onUrl: () => {} })
     ).rejects.toThrow(
       'Could not listen on 127.0.0.1 for the answer of the browser: listen EADDRNOTAVAIL'
     );
   });
 
   it('says the server does not support login when it has no metadata', async () => {
-    const login = () =>
-      authorize({ apiUrl: server.url, browser: false, onUrl: () => {} });
+    const login = () => authorize({ apiUrl: server.url, onUrl: () => {} });
     const origin = new URL(server.url).origin;
 
     metadata = {};
@@ -318,7 +317,6 @@ describe('authorize', () => {
     await expect(
       authorize({
         apiUrl: `${server.url}/missing`,
-        browser: false,
         onUrl: () => {},
       })
     ).rejects.toThrow(`${origin} does not support "currents login"`);
@@ -328,7 +326,6 @@ describe('authorize', () => {
     await expect(
       authorize({
         apiUrl: server.url,
-        browser: false,
         onUrl: () => {},
         timeoutMs: 50,
       })
@@ -343,7 +340,6 @@ describe('authorize', () => {
 
     const error = await authorize({
       apiUrl: server.url,
-      browser: false,
       onUrl: respondWith((params) => ({
         code: 'sec-123',
         state: params.get('state')!,

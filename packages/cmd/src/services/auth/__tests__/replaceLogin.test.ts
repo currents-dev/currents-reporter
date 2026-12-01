@@ -8,12 +8,14 @@ import {
   readCredentials,
   writeCredentials,
 } from '../credentials';
-import { authorize, revoke } from '../oauth';
+import { authorize, canOpenBrowser, openBrowser, revoke } from '../oauth';
 
 vi.mock('../oauth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../oauth')>()),
   authorize: vi.fn(),
   revoke: vi.fn(),
+  canOpenBrowser: vi.fn(),
+  openBrowser: vi.fn(),
 }));
 
 const credentials = (accessToken: string): OAuthCredentials => ({
@@ -100,5 +102,28 @@ it('says when it replaces a login for another API', async () => {
 
   expect(log.mock.calls.flat().join('\n')).toContain(
     'This replaces the stored login for https://other.example.test with one for https://api.example.test.'
+  );
+});
+
+it('says when it cannot open the browser', async () => {
+  vi.mocked(canOpenBrowser).mockReturnValue(true);
+  vi.mocked(openBrowser).mockImplementation((_url, onError) =>
+    onError(new Error('spawn xdg-open ENOENT'))
+  );
+  vi.mocked(authorize).mockImplementation(async ({ onUrl }) => {
+    onUrl('https://api.example.test/authorize');
+    return credentials('new');
+  });
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+  await handleLogin({ browser: true });
+
+  const output = log.mock.calls.flat().join('\n');
+  expect(openBrowser).toHaveBeenCalledWith(
+    'https://api.example.test/authorize',
+    expect.any(Function)
+  );
+  expect(output).toContain(
+    'Could not open a browser (spawn xdg-open ENOENT). Open the link above yourself.'
   );
 });

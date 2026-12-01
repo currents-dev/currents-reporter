@@ -43,6 +43,8 @@ let revokeStatus: number;
 let tokenStatuses: number[];
 /** Runs when the token endpoint refuses a request. */
 let onTokenRefused: () => void;
+/** Runs when the token endpoint issues tokens. */
+let onTokenIssued: () => void;
 
 beforeAll(async () => {
   server = await startApiServer((request) => {
@@ -62,7 +64,8 @@ beforeAll(async () => {
     }
     if (request.url === '/token') {
       const status = tokenStatuses.shift() ?? tokenStatus;
-      if (status !== 200) onTokenRefused();
+      if (status === 200) onTokenIssued();
+      else onTokenRefused();
       return status === 200
         ? {
             status: 200,
@@ -109,6 +112,7 @@ beforeEach(async () => {
   revokeStatus = 200;
   tokenStatuses = [];
   onTokenRefused = () => {};
+  onTokenIssued = () => {};
 });
 
 afterEach(async () => {
@@ -149,6 +153,15 @@ describe('credentials', () => {
 
     expect(await fs.readdir(configDir)).toEqual(['credentials.json']);
     expect(await readCredentials()).toMatchObject({ accessToken: 'second-at' });
+  });
+
+  it('keeps the mode of a directory of another user', async () => {
+    await fs.chmod(configDir, 0o755);
+    vi.spyOn(process, 'getuid').mockReturnValue(-2);
+    await login();
+
+    expect((await fs.stat(configDir)).mode & 0o777).toBe(0o755);
+    expect((await fs.stat(getCredentialsPath())).mode & 0o777).toBe(0o600);
   });
 
   it('makes an existing directory readable by the owner only', async () => {
@@ -233,6 +246,38 @@ describe('getLoginCredentials', () => {
       refreshToken: 'new-rt',
     });
     expect((await fs.stat(getCredentialsPath())).mode & 0o777).toBe(0o600);
+  });
+
+  it('does not refresh when the refreshed login could not be saved', async () => {
+    await login({ expiresAt: 0 });
+    await fs.chmod(configDir, 0o500);
+
+    try {
+      await expect(getLoginCredentials()).rejects.toThrow(
+        `${configDir} is not writable`
+      );
+    } finally {
+      await fs.chmod(configDir, 0o700);
+    }
+    expect(server.requests.some((r) => r.url === '/token')).toBe(false);
+  });
+
+  it('uses the refreshed login and says so when saving it fails', async () => {
+    await login({ expiresAt: 0 });
+    onTokenIssued = () => {
+      fs.removeSync(getCredentialsPath());
+      fs.mkdirSync(path.join(getCredentialsPath(), 'blocked'), {
+        recursive: true,
+      });
+    };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    expect(await getLoginCredentials()).toMatchObject({
+      accessToken: 'new-at',
+    });
+    expect(log.mock.calls.flat().join('\n')).toContain(
+      'Could not save the refreshed login'
+    );
   });
 
   it('asks to log in again when the refresh token is refused twice', async () => {
