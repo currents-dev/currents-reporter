@@ -7,7 +7,7 @@ import {
 import { maskKeys } from '../../lib';
 import { handleGetRun } from '../../services';
 import { commandHandler, printLogsToStderr } from '../utils';
-import { withResolvedApiKey } from './request';
+import { resolveApiKey } from './request';
 
 const debug = _debug.extend('cli');
 
@@ -28,14 +28,12 @@ export async function getRunHandler(
     if (ciBuildIdFromEnv && (opts.branch || opts.tag)) {
       opts = { ...opts, ciBuildId: undefined };
     }
-    await withResolvedApiKey(
+    const { apiKey, fromLogin } = await resolveApiKey(
       opts.apiKey,
-      command.getOptionValueSource('apiKey'),
-      async (apiKey) => {
-        setAPIGetRunCommandConfig({ ...opts, apiKey });
-        debug('Config: %o', maskKeys(getAPIGetRunCommandConfig()));
-        await handleGetRun();
-      }
+      command.getOptionValueSource('apiKey')
     );
+    setAPIGetRunCommandConfig({ ...opts, apiKey });
+    debug('Config: %o', maskKeys(getAPIGetRunCommandConfig()));
+    await handleGetRun({ withStoredLogin: fromLogin });
   }, options);
 }

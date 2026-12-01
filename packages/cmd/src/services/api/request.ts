@@ -168,7 +168,13 @@ export async function handleApiRequest(
   try {
     const send = (key: string) => requestRestApi(key, request);
     // The request is built once: a body read from stdin cannot be read again.
-    const response = options.withStoredLogin
+    // A --header Authorization replaces the stored token, which is then not sent.
+    const sendsStoredLogin =
+      options.withStoredLogin &&
+      !Object.keys(request.headers).some(
+        (name) => name.toLowerCase() === 'authorization'
+      );
+    const response = sendsStoredLogin
       ? await withLoginRefreshOn401(apiKey as string, send)
       : await send(apiKey as string);
     if (options.include) process.stdout.write(statusAndHeaders(response));

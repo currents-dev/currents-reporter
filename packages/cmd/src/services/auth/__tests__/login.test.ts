@@ -467,6 +467,33 @@ describe('commands with the stored login', () => {
     expect(await readCredentials()).toMatchObject({ accessToken: 'new-at' });
   });
 
+  it('does not refresh the login for a 401 to a request with --header Authorization', async () => {
+    await login();
+
+    expect(
+      await run('api', '/v1/runs/r1', '-H', 'Authorization: Bearer revoked-at')
+    ).toBe(1);
+    expect(server.requests.some((r) => r.url === '/token')).toBe(false);
+    expect(output).toContain('answered 401');
+    expect(await readCredentials()).toMatchObject({ accessToken: 'stored-at' });
+  });
+
+  it('currents run get refreshes the login on a 401 without warning about it', async () => {
+    await login({ accessToken: 'revoked-at' });
+
+    expect(
+      await run('run', 'get', '--project-id', 'p1', '--branch', 'main')
+    ).toBe(0);
+    const finds = server.requests.filter((r) =>
+      r.url.startsWith('/v1/runs/find')
+    );
+    expect(finds.map((r) => r.headers.authorization)).toEqual([
+      'Bearer revoked-at',
+      'Bearer new-at',
+    ]);
+    expect(output).not.toContain('Unauthorized');
+  });
+
   it('asks to log in again when the API refuses the refreshed login too', async () => {
     issuedAccessToken = 'revoked-at';
     await login({ accessToken: 'revoked-at' });

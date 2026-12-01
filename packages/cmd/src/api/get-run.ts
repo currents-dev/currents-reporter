@@ -1,6 +1,6 @@
 import { debug as _debug } from '../debug';
 import { makeRequest } from '../http';
-import { ClientType } from '../http/client';
+import { ClientType, getClient } from '../http/client';
 import { getAuthHeaders } from './auth';
 
 const debug = _debug.extend('api');
@@ -22,19 +22,28 @@ export type GetRunResponse<
   status: 'OK';
 };
 
-export async function getRun(apiKey: string, params: GetRunParams) {
+export async function getRun(
+  apiKey: string,
+  params: GetRunParams,
+  { warnOnUnauthorized = true } = {}
+) {
   try {
     debug('Run params: %o', params);
 
-    return makeRequest<GetRunResponse>(ClientType.REST_API, {
-      url: `v1/runs/find`,
-      params,
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders({ apiKey }),
+    return makeRequest<GetRunResponse>(
+      ClientType.REST_API,
+      {
+        url: `v1/runs/find`,
+        params,
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders({ apiKey }),
+        },
       },
-    }).then((res) => res.data);
+      getClient,
+      { warnOnUnauthorized }
+    ).then((res) => res.data);
   } catch (err) {
     debug('Failed to obtain run data:', err);
     throw err;

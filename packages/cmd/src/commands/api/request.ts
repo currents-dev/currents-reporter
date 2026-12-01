@@ -4,10 +4,7 @@ import {
   Option,
 } from '@commander-js/extra-typings';
 import { sharedConfigKeys } from '../../config/keys';
-import {
-  getLoginCredentials,
-  withLoginRefreshOn401,
-} from '../../services/auth';
+import { getLoginCredentials } from '../../services/auth';
 import {
   ApiRequestOptions,
   Field,
@@ -119,18 +116,6 @@ export async function resolveApiKey(
   if (configured) return { apiKey: configured, fromLogin: false };
   const login = await getLoginCredentials();
   return { apiKey: login?.accessToken, fromLogin: !!login };
-}
-
-/** Runs `fn` with the resolved key; see `withLoginRefreshOn401` for the stored login. */
-export async function withResolvedApiKey<T>(
-  apiKey: string | undefined,
-  apiKeySource: string | undefined,
-  fn: (apiKey: string | undefined) => Promise<T>
-) {
-  const resolved = await resolveApiKey(apiKey, apiKeySource);
-  return resolved.fromLogin
-    ? withLoginRefreshOn401(resolved.apiKey as string, fn)
-    : fn(resolved.apiKey);
 }
 
 export async function apiRequestHandler(
