@@ -97,6 +97,16 @@ describe('commandHandler', () => {
     expect(error).toHaveBeenCalledWith('Commander Error');
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
+
+  it.each([
+    [1, 1],
+    [{ ok: true }, 0],
+    [true, 0],
+  ])('exits with %o returned by the action as %d', async (result, code) => {
+    await commandHandler(vi.fn().mockResolvedValue(result), { debug: false });
+    expect(error).not.toHaveBeenCalled();
+    expect(exitSpy).toHaveBeenCalledWith(code);
+  });
 });
 
 describe('warnOnOverriddenEnv', () => {

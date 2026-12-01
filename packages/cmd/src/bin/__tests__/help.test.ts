@@ -32,6 +32,9 @@ const commands = [
 // Hidden from the root help, and still working.
 const legacyCommands = ['upload', 'convert', 'api get-run', 'cancel'];
 
+// Hidden from the root help while in beta.
+const betaCommands = ['watch'];
+
 describe('command surface of the built CLI', () => {
   let cwd: string;
 
@@ -81,7 +84,7 @@ describe('command surface of the built CLI', () => {
     ]);
   });
 
-  it.each([...commands, ...legacyCommands])(
+  it.each([...commands, ...legacyCommands, ...betaCommands])(
     'prints the help of %s',
     async (command) => {
       const { code, stdout } = await runCli([...command.split(' '), '--help'], {

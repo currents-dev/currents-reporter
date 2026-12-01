@@ -1035,6 +1035,26 @@ Examples:
 "
 `;
 
+exports[`command surface of the built CLI > prints the help of watch 1`] = `
+"Usage: currents watch [options] <run-id>
+
+Print the tests of a run as they finish, from any machine, until the run ends
+
+Arguments:
+  run-id               the ID of the run
+
+Options:
+  --api-key <api-key>  an API key from the Currents dashboard, or an API token
+                       from \`currents ci auth get-api-token\` (required without
+                       \`currents login\`) (env: CURRENTS_API_KEY)
+  --exit-status        exit with 1 when the run does not pass: it failed, was
+                       cancelled, timed out, or has no stored status
+  --debug              print debug logs; keys are hidden in them (default:
+                       false, env: CURRENTS_DEBUG)
+  -h, --help           display help for command
+"
+`;
+
 exports[`command surface of the built CLI > prints the help of whoami 1`] = `
 "Usage: currents whoami [options]
 

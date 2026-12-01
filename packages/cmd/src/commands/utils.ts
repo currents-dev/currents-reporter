@@ -130,8 +130,13 @@ export function printLogsToStderr() {
   console.log = (...args: unknown[]) => console.error(...args);
 }
 
+/**
+ * `action` can return the exit code of a command that did not fail. Other
+ * return values are ignored: a function that returns a value can be passed
+ * where TypeScript expects one that returns void.
+ */
 export async function commandHandler<T extends Record<string, unknown>>(
-  action: (options: T) => Promise<void>,
+  action: (options: T) => Promise<void | number>,
   commandOptions: T
 ) {
   let exitCode = 0;
@@ -139,7 +144,8 @@ export async function commandHandler<T extends Record<string, unknown>>(
     if (commandOptions.debug) {
       enableDebug();
     }
-    await action(commandOptions);
+    const result: unknown = await action(commandOptions);
+    if (typeof result === 'number') exitCode = result;
   } catch (e) {
     error((e as Error).message);
     exitCode = e instanceof CommanderError ? e.exitCode : 1;
