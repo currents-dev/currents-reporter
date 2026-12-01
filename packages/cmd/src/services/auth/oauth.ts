@@ -47,6 +47,7 @@ export type AuthServerMetadata = {
   authorization_endpoint: string;
   token_endpoint: string;
   revocation_endpoint?: string;
+  authorization_response_iss_parameter_supported?: boolean;
 };
 
 type TokenResponse = {
@@ -117,7 +118,9 @@ async function postForm<T>(
       : `${new URL(url).pathname} failed: ${isHttpError(e) ? e.code : (e as Error).message}`;
     message = printable(secrets.reduce(redactSecret, message));
     // A refused code or refresh token: the login was revoked or has expired.
-    throw error === 'invalid_grant'
+    // The Currents API answers a refresh token it does not know with
+    // `invalid_token`.
+    throw error === 'invalid_grant' || error === 'invalid_token'
       ? new OAuthLoginError(message)
       : new OAuthEndpointError(
           message,
@@ -194,17 +197,56 @@ async function getMetadata<T>(apiUrl: string, path: string) {
 }
 
 /**
- * The RFC 8414 document of the authorization server, and the `resource` of
- * the RFC 9728 document, which every authorize and token request carries.
+ * The RFC 8414 document of `issuer`, which must name `issuer` itself. The
+ * well-known segment goes between the host and the path of the issuer.
+ */
+async function getIssuerMetadata(apiUrl: string, issuer: string) {
+  assertOwnEndpoint(apiUrl, issuer, 'its authorization server');
+  const { origin, pathname } = new URL(issuer);
+  const path = `/.well-known/oauth-authorization-server${pathname === '/' ? '' : pathname}`;
+  const metadata = await getMetadata<AuthServerMetadata>(origin, path);
+  if (metadata && metadata.issuer !== issuer) {
+    throw new Error(
+      `${origin}${path} names issuer ${printable(String(metadata.issuer))}, not ${issuer}`
+    );
+  }
+  return metadata;
+}
+
+/**
+ * The `resource` of the RFC 9728 document of the API, which every authorize
+ * and token request carries, and the RFC 8414 document of the authorization
+ * server it names; the sign-in runs on that server. On the API host, the
+ * browser can still hold a session cookie of an account the dashboard has
+ * since signed out of. A server whose document names no authorization server
+ * is asked for its own RFC 8414 document.
  */
 export async function discover(apiUrl: string) {
+  const resourcePath = '/.well-known/oauth-protected-resource';
+  const protectedResource = await getMetadata<{
+    resource?: unknown;
+    authorization_servers?: unknown;
+  }>(apiUrl, resourcePath);
+  const resource = protectedResource?.resource;
+  if (typeof resource !== 'string') {
+    throw notSupported(apiUrl, resourcePath);
+  }
+  const [issuer] = Array.isArray(protectedResource?.authorization_servers)
+    ? protectedResource.authorization_servers
+    : [];
   const metadataPath = '/.well-known/oauth-authorization-server';
-  const metadata = await getMetadata<AuthServerMetadata>(apiUrl, metadataPath);
+  const metadata =
+    typeof issuer === 'string'
+      ? await getIssuerMetadata(apiUrl, issuer)
+      : await getMetadata<AuthServerMetadata>(apiUrl, metadataPath);
   if (
     typeof metadata?.authorization_endpoint !== 'string' ||
     typeof metadata.token_endpoint !== 'string'
   ) {
-    throw notSupported(apiUrl, metadataPath);
+    throw notSupported(
+      typeof issuer === 'string' ? issuer : apiUrl,
+      metadataPath
+    );
   }
   assertOwnEndpoint(
     apiUrl,
@@ -218,13 +260,6 @@ export async function discover(apiUrl: string) {
       metadata.revocation_endpoint,
       'revocation_endpoint'
     );
-  }
-  const resourcePath = '/.well-known/oauth-protected-resource';
-  const resource = (
-    await getMetadata<{ resource?: unknown }>(apiUrl, resourcePath)
-  )?.resource;
-  if (typeof resource !== 'string') {
-    throw notSupported(apiUrl, resourcePath);
   }
   return { metadata, resource };
 }
@@ -392,6 +427,14 @@ export async function authorize({
     const pasted = new Promise<URLSearchParams>((resolve) =>
       onPastedLine?.((line) => {
         const query = pastedQuery(line, loopback.redirectUri, state);
+        // An address cut short when copied can lose `iss`, the last parameter.
+        if (
+          query &&
+          !query.has('iss') &&
+          metadata.authorization_response_iss_parameter_supported
+        ) {
+          return false;
+        }
         if (query) resolve(query);
         return !!query;
       })
@@ -415,11 +458,20 @@ export async function authorize({
       }),
     ]).finally(() => clearTimeout(timer));
 
-    // RFC 9207: a response from another issuer is a mix-up attack.
+    // RFC 9207: a response from another issuer is a mix-up attack, and a
+    // server that says it sends `iss` must send it.
     const iss = query.get('iss');
-    if (iss && iss !== metadata.issuer) {
+    if (iss !== null && iss !== metadata.issuer) {
       throw new Error(
         `The authorization response came from issuer ${printable(iss)}`
+      );
+    }
+    if (
+      iss === null &&
+      metadata.authorization_response_iss_parameter_supported
+    ) {
+      throw new Error(
+        `The authorization response has no issuer, which ${printable(metadata.issuer)} sends with every response`
       );
     }
     const error = query.get('error');

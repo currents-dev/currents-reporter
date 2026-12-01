@@ -35,17 +35,25 @@ vi.mock('../../../http/httpRetry', async (importOriginal) => ({
 let server: ApiServer;
 /** Statuses for the next requests of the metadata document; after them, 200. */
 let metadataStatuses: number[] = [];
-let metadata: Record<string, string>;
+let metadata: Record<string, unknown>;
+/** The `authorization_servers` of the protected resource document. */
+let authorizationServers: string[] | undefined;
 let tokenResponse: (request: RecordedRequest) => Response;
 const RESOURCE = 'https://api.test';
 
 beforeAll(async () => {
   server = await startApiServer((request) => {
-    if (request.url === '/.well-known/oauth-authorization-server') {
+    if (request.url.startsWith('/.well-known/oauth-authorization-server')) {
       return { status: metadataStatuses.shift() ?? 200, json: metadata };
     }
     if (request.url === '/.well-known/oauth-protected-resource') {
-      return { status: 200, json: { resource: RESOURCE } };
+      return {
+        status: 200,
+        json: {
+          resource: RESOURCE,
+          authorization_servers: authorizationServers,
+        },
+      };
     }
     if (request.url === '/token') return tokenResponse(request);
     return { status: 404 };
@@ -60,6 +68,7 @@ afterEach(() => {
 
 beforeEach(() => {
   server.requests.length = 0;
+  authorizationServers = undefined;
   metadata = {
     issuer: 'https://id.test',
     authorization_endpoint: `${server.url}/authorize`,
@@ -293,6 +302,23 @@ describe('authorize', () => {
       expect(pasted.accepted).toEqual([false, false, false, false, true]);
       expect(tokenForm().get('code')).toBe('pasted');
     });
+    it('keeps waiting after an address without iss when the server sends it', async () => {
+      metadata.authorization_response_iss_parameter_supported = true;
+      const pasted = paste(
+        (params) => ({
+          code: 'c1',
+          state: params.get('state')!,
+          iss: 'https://id.test',
+        }),
+        (params) => [
+          `${params.get('redirect_uri')}?code=c1&state=${params.get('state')}`,
+        ]
+      );
+
+      await authorize({ apiUrl: server.url, ...pasted });
+
+      expect(pasted.accepted).toEqual([false, true]);
+    });
   });
 
   it('fails with an error when it cannot listen on 127.0.0.1', async () => {
@@ -331,6 +357,76 @@ describe('authorize', () => {
         onUrl: () => {},
       })
     ).rejects.toThrow(`${origin} does not support "currents login"`);
+  });
+
+  describe('with the authorization server the API names', () => {
+    it('reads the metadata of that server', async () => {
+      authorizationServers = [`${server.url}/tenant`];
+      metadata.issuer = `${server.url}/tenant`;
+
+      await authorize({
+        apiUrl: server.url,
+        onUrl: respondWith((params) => ({
+          code: 'c1',
+          state: params.get('state')!,
+        })),
+      });
+
+      expect(server.requests.map((r) => r.url)).toContain(
+        '/.well-known/oauth-authorization-server/tenant'
+      );
+      expect(tokenForm().get('code')).toBe('c1');
+    });
+
+    it('refuses metadata that names another issuer', async () => {
+      authorizationServers = [server.url];
+
+      await expect(
+        authorize({ apiUrl: server.url, onUrl: () => {} })
+      ).rejects.toThrow(`names issuer https://id.test, not ${server.url}`);
+    });
+
+    it('refuses an authorization server off the API host', async () => {
+      authorizationServers = ['https://evil.test'];
+
+      await expect(
+        authorize({ apiUrl: server.url, onUrl: () => {} })
+      ).rejects.toThrow(
+        /advertised its authorization server at https:\/\/evil\.test/
+      );
+    });
+  });
+
+  describe('when the server says it sends iss', () => {
+    beforeEach(() => {
+      metadata.authorization_response_iss_parameter_supported = true;
+    });
+
+    it('refuses a callback without iss', async () => {
+      await expect(
+        authorize({
+          apiUrl: server.url,
+          onUrl: respondWith((params) => ({
+            code: 'c1',
+            state: params.get('state')!,
+          })),
+        })
+      ).rejects.toThrow('The authorization response has no issuer');
+      expect(server.requests.some((r) => r.url === '/token')).toBe(false);
+    });
+
+    it('accepts a callback with the issuer', async () => {
+      const credentials = await authorize({
+        apiUrl: server.url,
+        onUrl: respondWith((params) => ({
+          code: 'c1',
+          state: params.get('state')!,
+          iss: 'https://id.test',
+        })),
+      });
+
+      expect(credentials.accessToken).toBe('at');
+    });
   });
 
   it('times out', async () => {
@@ -427,11 +523,14 @@ describe('refresh', () => {
     }
   );
 
-  it('fails with OAuthLoginError when the refresh token is refused', async () => {
-    tokenResponse = () => ({ status: 400, json: { error: 'invalid_grant' } });
+  it.each(['invalid_grant', 'invalid_token'])(
+    'fails with OAuthLoginError when the refresh token is refused with %s',
+    async (error) => {
+      tokenResponse = () => ({ status: 400, json: { error } });
 
-    await expect(
-      refresh({ ...stored, apiUrl: server.url })
-    ).rejects.toBeInstanceOf(OAuthLoginError);
-  });
+      await expect(
+        refresh({ ...stored, apiUrl: server.url })
+      ).rejects.toBeInstanceOf(OAuthLoginError);
+    }
+  );
 });
