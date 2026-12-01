@@ -23,25 +23,45 @@ const SYMBOLS: Record<TestEndStatus, string> = {
   skipped: dim('-'),
 };
 
+/** Step categories Playwright uses for setup; their steps are printed only when they fail. */
+const SETUP_CATEGORIES = new Set(['hook', 'fixture']);
+
 const DETAIL_INDENT = '      ';
 
+type PrintedStep = {
+  testId: string;
+  title: string;
+  depth: number;
+  /** A setup step, a step in a hook, or a step inside one of them. */
+  setup: boolean;
+};
+
 /**
- * Prints each test when it begins and ends, and the details of an error when
- * a test fails. It stands in for a terminal view until there is one, and
- * reads the same events. Text from the server goes through `terminalText`.
+ * Prints each test when it begins and ends, its steps as they begin, and the
+ * details of an error when a step or a test fails. Tests that run at the same
+ * time print their lines in between each other, so every step line starts
+ * with its test's title. It stands in for a terminal view until there is one,
+ * and reads the same events. Text from the server goes through `terminalText`.
  */
 export function createLinePrinter(
   write: (line: string) => void,
   cwd = process.cwd()
 ) {
   const titles = new Map<string, string>();
-  // The error messages already printed for the running attempt of each test.
+  const shortTitles = new Map<string, string>();
+  const steps = new Map<string, PrintedStep>();
+  // The error messages already printed for the running attempt of each test:
+  // a failed expect fails each step around it with the same error.
   const printedErrors = new Map<string, Set<string>>();
   // The last result of each test: a retry replaces the result before it.
   const results = new Map<string, TestEndStatus>();
   // `${testId}/${retry}` of the attempts already printed as ended.
   const endedAttempts = new Set<string>();
   let totalTests = 0;
+  // The failed steps of the running attempt of each test, printed when the
+  // attempt fails: a test can pass after a step fails, as with an expect
+  // inside toPass or expect.poll.
+  const failedSteps = new Map<string, (() => void)[]>();
 
   const writeError = (
     testId: string,
@@ -96,8 +116,45 @@ export function createLinePrinter(
         const retry = event.retry > 0 ? ` (retry ${event.retry})` : '';
         const [file, ...title] = [event.file, ...event.title].map(terminalText);
         titles.set(event.testId, `${project}${[file, ...title].join(' › ')}`);
+        // The same test can run in several projects at once.
+        shortTitles.set(
+          event.testId,
+          `${project}${title[title.length - 1] ?? file}${retry}`
+        );
         printedErrors.delete(event.testId);
+        failedSteps.delete(event.testId);
         write(dim(`▸ ${titles.get(event.testId)}${retry}`));
+        break;
+      }
+      case 'stepBegin': {
+        const parent = event.parentStepId
+          ? steps.get(event.parentStepId)
+          : undefined;
+        const step: PrintedStep = {
+          testId: event.testId,
+          title: terminalText(event.title),
+          depth: parent ? parent.depth + 1 : 0,
+          setup:
+            !!parent?.setup ||
+            !!event.hook ||
+            SETUP_CATEGORIES.has(event.category ?? ''),
+        };
+        steps.set(event.stepId, step);
+        if (!step.setup) write(stepLine(step, step.title));
+        break;
+      }
+      case 'stepEnd': {
+        const step = steps.get(event.stepId);
+        if (!step || !event.error) break;
+        const duration = dim(`${(event.durationMs / 1000).toFixed(1)}s`);
+        const { testId, error, errorDetail } = event;
+        failedSteps.set(testId, [
+          ...(failedSteps.get(testId) ?? []),
+          () => {
+            write(stepLine(step, `${red('✗')} ${step.title} ${duration}`));
+            writeError(testId, error, errorDetail);
+          },
+        ]);
         break;
       }
       case 'testEnd': {
@@ -107,6 +164,10 @@ export function createLinePrinter(
         const attempt = `${event.testId}/${event.retry}`;
         if (endedAttempts.has(attempt)) break;
         endedAttempts.add(attempt);
+        if (event.status === 'failed' || event.status === 'timedOut') {
+          failedSteps.get(event.testId)?.forEach((print) => print());
+        }
+        failedSteps.delete(event.testId);
         const retry = event.retry > 0 ? ` (retry ${event.retry})` : '';
         const duration = dim(`${(event.durationMs / 1000).toFixed(1)}s`);
         write(
@@ -148,4 +209,9 @@ export function createLinePrinter(
       }
     }
   };
+
+  function stepLine(step: PrintedStep, text: string) {
+    const test = shortTitles.get(step.testId) ?? terminalText(step.testId);
+    return `  ${dim(`${test} ›`)} ${'  '.repeat(step.depth)}${text}`;
+  }
 }
