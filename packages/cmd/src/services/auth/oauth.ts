@@ -14,6 +14,7 @@ import {
   onRetry,
 } from '../../http/httpRetry';
 import { HttpError, isHttpError, sendRequest } from '../../http/send';
+import { printable } from '../../lib/printable';
 import { OAuthCredentials } from './credentials';
 
 const debug = _debug.extend('auth');
@@ -56,13 +57,6 @@ type TokenResponse = {
   expires_in?: number;
   scope?: string;
 };
-
-/**
- * Server text without control characters, so that it cannot move the cursor
- * or rewrite earlier lines of the terminal. Line breaks and tabs stay.
- */
-export const printable = (text: string) =>
-  text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 
 /** Retried like a GET of the REST client. The token and revoke POSTs are not. */
 async function getJson<T>(url: string): Promise<T> {

@@ -8,6 +8,7 @@ import { ClientType, getClient } from '../../http/client';
 import { sharedConfigKeys } from '../../config/keys';
 import { requireRestAPIBaseUrl } from '../../http/httpConfig';
 import { isHttpError } from '../../http/send';
+import { printable } from '../../lib/printable';
 import {
   assertCredentialsWritable,
   deleteCredentials,
@@ -21,7 +22,6 @@ import {
   canOpenBrowser,
   OAuthLoginError,
   openBrowser,
-  printable,
   refresh,
   revoke,
 } from './oauth';

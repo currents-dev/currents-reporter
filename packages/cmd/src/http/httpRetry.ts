@@ -15,7 +15,11 @@ export const MAX_RETRY_AFTER_MS = 60 * 1000;
  * the header is absent or unreadable.
  */
 export function getRetryAfterMs(err?: HttpError, now = Date.now()) {
-  const value = err?.response?.headers?.['retry-after'];
+  return parseRetryAfterMs(err?.response?.headers?.['retry-after'], now);
+}
+
+/** A `Retry-After` header value as milliseconds; see `getRetryAfterMs`. */
+export function parseRetryAfterMs(value: unknown, now = Date.now()) {
   if (value === undefined || value === null || value === '') return undefined;
   const seconds = Number(value);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
