@@ -37,6 +37,7 @@ class ExitError extends Error {
 let server: ApiServer;
 let configDir: string;
 let tokenStatus: number;
+let revokeStatus: number;
 
 beforeAll(async () => {
   server = await startApiServer((request) => {
@@ -62,7 +63,7 @@ beforeAll(async () => {
           }
         : { status: tokenStatus, json: { error: 'invalid_grant' } };
     }
-    if (request.url === '/revoke') return { status: 200, body: '' };
+    if (request.url === '/revoke') return { status: revokeStatus, body: '' };
     if (request.url === '/v1/me/organizations') {
       return request.headers.authorization === 'Bearer revoked-at'
         ? { status: 401, json: { status: 'FAILED', error: 'Unauthorized' } }
@@ -98,6 +99,7 @@ beforeEach(async () => {
   vi.stubEnv('CURRENTS_DEBUG', undefined);
   server.requests.length = 0;
   tokenStatus = 200;
+  revokeStatus = 200;
 });
 
 afterEach(async () => {
@@ -157,6 +159,22 @@ describe('credentials', () => {
     );
   });
 
+  it('ignores an empty or relative CURRENTS_CONFIG_DIR', () => {
+    vi.stubEnv('XDG_CONFIG_HOME', '/xdg');
+    vi.stubEnv('CURRENTS_CONFIG_DIR', '');
+    expect(getCredentialsPath()).toBe('/xdg/currents/credentials.json');
+    vi.stubEnv('CURRENTS_CONFIG_DIR', '.currents');
+    expect(getCredentialsPath()).toBe('/xdg/currents/credentials.json');
+  });
+
+  it('reports a file that cannot be read instead of reading no login', async () => {
+    await fs.mkdir(getCredentialsPath());
+
+    await expect(readCredentials()).rejects.toThrow(
+      `Could not read the login in ${getCredentialsPath()}: EISDIR`
+    );
+  });
+
   it('reads no login from a missing or broken file', async () => {
     expect(await readCredentials()).toBeNull();
     await fs.writeFile(getCredentialsPath(), 'not json');
@@ -196,6 +214,15 @@ describe('getLoginCredentials', () => {
 
     await expect(getLoginCredentials()).rejects.toThrow(
       /Run "currents login" again/
+    );
+  });
+
+  it('names CURRENTS_REST_API_URL when it is not a URL', async () => {
+    await login();
+    vi.stubEnv('CURRENTS_REST_API_URL', 'api.example.test');
+
+    await expect(getLoginCredentials()).rejects.toThrow(
+      /CURRENTS_REST_API_URL is not an http or https URL/
     );
   });
 
@@ -331,6 +358,31 @@ describe('commands with the stored login', () => {
     );
     expect(await fs.pathExists(getCredentialsPath())).toBe(false);
     expect(output).not.toContain('stored-rt');
+  });
+
+  it('currents logout deletes the file when the revocation fails', async () => {
+    await login();
+    revokeStatus = 503;
+
+    await handleLogout();
+
+    expect(await fs.pathExists(getCredentialsPath())).toBe(false);
+    expect(output).toContain('Could not revoke the login on the server');
+    expect(output).toContain('Logged out.');
+  });
+
+  it('currents login refuses a --timeout over a day', async () => {
+    expect(await run('login', '--timeout', '9999999')).toBe(1);
+    expect(output).toContain('at most 86400');
+  });
+
+  it('currents whoami does not print the user and password of the API URL', async () => {
+    await login({ apiUrl: server.url.replace('://', '://me:secret@') });
+
+    await handleWhoami();
+
+    expect(output).toContain(`API:          ${server.url}`);
+    expect(output).not.toContain('secret');
   });
 
   it('currents whoami shows the organization of the login', async () => {

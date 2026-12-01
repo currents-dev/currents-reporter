@@ -13,8 +13,11 @@ const timeoutOption = new Option(
   'stop waiting for the approval in the browser after this many seconds (default: 600)'
 ).argParser((value) => {
   const seconds = Number(value);
-  if (!Number.isInteger(seconds) || seconds <= 0) {
-    throw new InvalidArgumentError('Must be a whole number of seconds.');
+  // setTimeout fires at once for a delay over about 24 days.
+  if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 86400) {
+    throw new InvalidArgumentError(
+      'Must be a whole number of seconds, at most 86400.'
+    );
   }
   return seconds;
 });
@@ -24,7 +27,7 @@ export const getLoginCommand = (name: string) =>
     .name('login')
     .summary('Log in to Currents in the browser')
     .description(
-      'Log in to Currents in the browser and store the login in ~/.config/currents/credentials.json, or in credentials.json in CURRENTS_CONFIG_DIR. `currents api` and `currents run get` use it when neither --api-key nor CURRENTS_API_KEY is set. The login can read runs and projects.'
+      'Log in to Currents in the browser and store the login in credentials.json in CURRENTS_CONFIG_DIR, or else in $XDG_CONFIG_HOME/currents (default ~/.config/currents). `currents api` and `currents run get` use it when neither --api-key nor CURRENTS_API_KEY is set. The login can read runs and projects.'
     )
     .addHelpText(
       'after',

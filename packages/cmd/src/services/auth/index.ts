@@ -1,11 +1,10 @@
 import { debug as _debug } from '@debug';
+import { removeAuthFromUrl } from '@lib';
 import { info, success, warn } from '@logger';
+import readline from 'readline';
 import { getAuthHeaders, toApiError } from '../../api';
 import { ClientType, getClient } from '../../http/client';
-import {
-  getRestAPIBaseUrl,
-  requireRestAPIBaseUrl,
-} from '../../http/httpConfig';
+import { requireRestAPIBaseUrl } from '../../http/httpConfig';
 import { isHttpError } from '../../http/send';
 import {
   deleteCredentials,
@@ -53,10 +52,9 @@ export async function getLoginCredentials(): Promise<OAuthCredentials | null> {
   if (!credentials) {
     return null;
   }
-  const apiUrl = getRestAPIBaseUrl();
   if (
-    !apiUrl ||
-    new URL(credentials.apiUrl).origin !== new URL(apiUrl).origin
+    new URL(credentials.apiUrl).origin !==
+    new URL(requireRestAPIBaseUrl()).origin
   ) {
     debug('The stored login is for another REST API URL');
     return null;
@@ -78,6 +76,13 @@ export async function getLoginCredentials(): Promise<OAuthCredentials | null> {
   }
 }
 
+/**
+ * The replaced login is not revoked. If its refresh token was already rotated,
+ * for example when the response to a refresh was lost, Better Auth answers a
+ * revocation of it by deleting every `currents-cli` token of the user: the new
+ * login and the logins on other machines. The replaced refresh token expires
+ * on its own.
+ */
 export async function handleLogin({
   browser,
   timeoutSeconds,
@@ -87,26 +92,37 @@ export async function handleLogin({
 }) {
   const apiUrl = getApiUrl();
   const openBrowser = browser && canOpenBrowser();
-  const credentials = await authorize({
-    apiUrl,
-    browser: openBrowser,
-    timeoutMs: timeoutSeconds ? timeoutSeconds * 1000 : undefined,
-    onUrl: (url) =>
-      info(
-        `${openBrowser ? 'Opened' : 'Open'} this link to log in to Currents:\n\n  ${printable(url)}\n\nWaiting for approval in the browser…`
-      ),
-  });
-  const previous = await readCredentials();
-  await writeCredentials(credentials);
-  success(`Logged in to ${apiUrl}`);
-  info(`Credentials saved to ${getCredentialsPath()}`);
-  if (previous) {
-    // The replaced login would otherwise stay valid until its refresh token
-    // expires.
-    await revoke(previous).catch((e) =>
-      debug('Could not revoke the replaced login: %s', (e as Error).message)
-    );
+  // Over SSH the browser runs on another machine and cannot reach the
+  // listener on 127.0.0.1 here, so the person pastes the address instead.
+  const prompt =
+    !openBrowser && process.stdin.isTTY
+      ? readline.createInterface({ input: process.stdin })
+      : undefined;
+  try {
+    const credentials = await authorize({
+      apiUrl,
+      browser: openBrowser,
+      timeoutMs: timeoutSeconds ? timeoutSeconds * 1000 : undefined,
+      pastedRedirect:
+        prompt &&
+        new Promise((resolve) =>
+          prompt.on('line', (line) => line.trim() && resolve(line))
+        ),
+      onUrl: (url) =>
+        info(
+          `${openBrowser ? 'Opened' : 'Open'} this link to log in to Currents:\n\n  ${printable(url)}\n\nWaiting for approval in the browser…${
+            prompt
+              ? '\nIf the browser is on another machine, the page it shows after the approval does not load. Copy the address of that page and paste it here.'
+              : ''
+          }`
+        ),
+    });
+    await writeCredentials(credentials);
+  } finally {
+    prompt?.close();
   }
+  success(`Logged in to ${removeAuthFromUrl(apiUrl)}`);
+  info(`Credentials saved to ${getCredentialsPath()}`);
 }
 
 export async function handleLogout() {
@@ -139,7 +155,7 @@ export async function handleWhoami() {
   const credentials = await getLoginCredentials();
   if (!credentials) {
     throw new Error(
-      `Not logged in to ${getApiUrl()}. Run "currents login" first.`
+      `Not logged in to ${removeAuthFromUrl(getApiUrl())}. Run "currents login" first.`
     );
   }
   let organizations: Organization[];
@@ -159,7 +175,7 @@ export async function handleWhoami() {
   }
   const org = organizations.find((o) => o.current);
   const lines = [
-    `API:          ${credentials.apiUrl}`,
+    `API:          ${removeAuthFromUrl(credentials.apiUrl)}`,
     `Organization: ${org ? `${org.name ?? '(no name)'} (${org.orgId}), ${org.role}` : '(unknown)'}`,
     `Scopes:       ${credentials.scope ?? '(unknown)'}`,
   ];

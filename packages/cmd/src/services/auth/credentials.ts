@@ -16,24 +16,42 @@ export type OAuthCredentials = {
 
 type CredentialsFile = { login?: OAuthCredentials };
 
-/** The XDG Base Directory spec ignores a relative XDG_CONFIG_HOME. */
-const getConfigHome = () => {
-  const xdg = process.env.XDG_CONFIG_HOME;
-  return xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), '.config');
+/**
+ * An empty or relative value is ignored, as the XDG Base Directory spec does
+ * for XDG_CONFIG_HOME: a relative one would give each working directory its
+ * own login.
+ */
+const absoluteDirFromEnv = (name: string) => {
+  const dir = process.env[name];
+  return dir && path.isAbsolute(dir) ? dir : undefined;
 };
 
 export const getCredentialsPath = () =>
   path.join(
-    process.env.CURRENTS_CONFIG_DIR ?? path.join(getConfigHome(), 'currents'),
+    absoluteDirFromEnv('CURRENTS_CONFIG_DIR') ??
+      path.join(
+        absoluteDirFromEnv('XDG_CONFIG_HOME') ??
+          path.join(os.homedir(), '.config'),
+        'currents'
+      ),
     'credentials.json'
   );
 
+/** Null when the file is missing or is not JSON. */
 export async function readCredentials(): Promise<OAuthCredentials | null> {
+  const file = getCredentialsPath();
+  let content: string;
   try {
-    const file: CredentialsFile = JSON.parse(
-      await readFile(getCredentialsPath(), 'utf-8')
-    );
-    return file.login ?? null;
+    content = await readFile(file, 'utf-8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
+    const { code, message } = e as NodeJS.ErrnoException;
+    throw new Error(`Could not read the login in ${file}: ${code ?? message}`);
+  }
+  try {
+    return (JSON.parse(content) as CredentialsFile).login ?? null;
   } catch {
     return null;
   }

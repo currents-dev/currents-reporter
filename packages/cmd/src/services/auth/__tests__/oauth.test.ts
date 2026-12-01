@@ -1,5 +1,15 @@
 import { createHash } from 'crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import http from 'http';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   ApiServer,
   RecordedRequest,
@@ -34,6 +44,10 @@ beforeAll(async () => {
 });
 
 afterAll(() => server.close());
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 beforeEach(() => {
   server.requests.length = 0;
@@ -212,6 +226,86 @@ describe('authorize', () => {
         })),
       })
     ).rejects.toThrow('Authorization refused: access_denied no[2Jthanks');
+  });
+
+  describe('with a pasted address', () => {
+    /** The address the browser shows after the approval, with the query `answer` returns. */
+    const pastedAddress = (
+      answer: (params: URLSearchParams) => Record<string, string>
+    ) => {
+      let resolvePasted: (text: string) => void;
+      const pastedRedirect = new Promise<string>((resolve) => {
+        resolvePasted = resolve;
+      });
+      const onUrl = (url: string) => {
+        const params = new URL(url).searchParams;
+        const callback = new URL(params.get('redirect_uri')!);
+        for (const [key, value] of Object.entries(answer(params))) {
+          callback.searchParams.set(key, value);
+        }
+        resolvePasted(` ${callback}\n`);
+      };
+      return { pastedRedirect, onUrl };
+    };
+
+    it('exchanges the code of the pasted address', async () => {
+      const credentials = await authorize({
+        apiUrl: server.url,
+        browser: false,
+        ...pastedAddress((params) => ({
+          code: 'pasted',
+          state: params.get('state')!,
+          iss: 'https://id.test',
+        })),
+      });
+
+      expect(tokenForm().get('code')).toBe('pasted');
+      expect(credentials.accessToken).toBe('at');
+    });
+
+    it('refuses a pasted address without the state of this login', async () => {
+      await expect(
+        authorize({
+          apiUrl: server.url,
+          browser: false,
+          ...pastedAddress(() => ({ code: 'pasted', state: 'other' })),
+        })
+      ).rejects.toThrow(/not the answer to this login/);
+      expect(server.requests.some((r) => r.url === '/token')).toBe(false);
+    });
+
+    it('refuses pasted text that is not an address', async () => {
+      await expect(
+        authorize({
+          apiUrl: server.url,
+          browser: false,
+          onUrl: () => {},
+          pastedRedirect: Promise.resolve('code=abc'),
+        })
+      ).rejects.toThrow(/not an address/);
+    });
+  });
+
+  it('fails with an error when it cannot listen on 127.0.0.1', async () => {
+    const createServer = http.createServer;
+    vi.spyOn(http, 'createServer').mockImplementation(((
+      handler: http.RequestListener
+    ) => {
+      const loopback = createServer(handler);
+      loopback.listen = (() => {
+        process.nextTick(() =>
+          loopback.emit('error', new Error('listen EADDRNOTAVAIL'))
+        );
+        return loopback;
+      }) as never;
+      return loopback;
+    }) as never);
+
+    await expect(
+      authorize({ apiUrl: server.url, browser: false, onUrl: () => {} })
+    ).rejects.toThrow(
+      'Could not listen on 127.0.0.1 for the answer of the browser: listen EADDRNOTAVAIL'
+    );
   });
 
   it('times out', async () => {

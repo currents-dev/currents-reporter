@@ -10,9 +10,10 @@ export const cliPath =
 export type CliResult = { code: number; stdout: string; stderr: string };
 
 /**
- * Runs the built CLI. Only PATH, HOME and CURRENTS_CONFIG_DIR are passed on from the current
+ * Runs the built CLI. Only PATH and HOME are passed on from the current
  * environment, so CI variables and CURRENTS_* variables of the machine running
- * the tests do not change the result.
+ * the tests do not change the result. CURRENTS_CONFIG_DIR is passed on too:
+ * vitest.config.ts points it at a directory without a login.
  *
  * `maxOpenFiles` runs the CLI under `ulimit -n`. It is set with bash, which
  * lowers the hard limit too: Node.js raises a lower soft limit to the hard one.

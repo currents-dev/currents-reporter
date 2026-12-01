@@ -36,31 +36,45 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllEnvs();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
   await fs.remove(configDir);
 });
 
-it('revokes the login it replaces, after saving the new one', async () => {
+it('replaces the stored login without revoking it', async () => {
   await writeCredentials(credentials('old'));
 
-  await handleLogin({ browser: false });
-
-  expect(revoke).toHaveBeenCalledWith(
-    expect.objectContaining({ refreshToken: 'old-rt' })
-  );
-  expect(await readCredentials()).toMatchObject({ accessToken: 'new' });
-});
-
-it('keeps the new login when the old one cannot be revoked', async () => {
-  await writeCredentials(credentials('old'));
-  vi.mocked(revoke).mockRejectedValue(new Error('offline'));
-
-  await handleLogin({ browser: false });
-
-  expect(await readCredentials()).toMatchObject({ accessToken: 'new' });
-});
-
-it('revokes nothing on a first login', async () => {
   await handleLogin({ browser: false });
 
   expect(revoke).not.toHaveBeenCalled();
+  expect(await readCredentials()).toMatchObject({ accessToken: 'new' });
+});
+
+it('does not print the user and password of the REST API URL', async () => {
+  vi.stubEnv('CURRENTS_REST_API_URL', 'https://me:secret@api.example.test');
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+  await handleLogin({ browser: false });
+
+  const output = log.mock.calls.flat().join('\n');
+  expect(output).toContain('Logged in to https://api.example.test');
+  expect(output).not.toContain('secret');
+});
+
+it('reads a pasted address from the terminal when it opens no browser', async () => {
+  const isTTY = process.stdin.isTTY;
+  process.stdin.isTTY = true;
+  let pasted: string | undefined;
+  vi.mocked(authorize).mockImplementation(async ({ pastedRedirect }) => {
+    process.stdin.emit('data', '\nhttp://127.0.0.1:1/callback?code=c\n');
+    pasted = await pastedRedirect;
+    return credentials('new');
+  });
+
+  try {
+    await handleLogin({ browser: false });
+  } finally {
+    process.stdin.isTTY = isTTY;
+  }
+
+  expect(pasted).toBe('http://127.0.0.1:1/callback?code=c');
 });

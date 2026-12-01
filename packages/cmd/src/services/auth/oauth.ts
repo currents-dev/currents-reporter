@@ -208,9 +208,16 @@ async function startLoopback(state: string) {
       );
     resolveQuery(url.searchParams);
   });
-  await new Promise<void>((resolve) =>
-    server.listen(0, '127.0.0.1', () => resolve())
-  );
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', (e) =>
+      reject(
+        new Error(
+          `Could not listen on 127.0.0.1 for the answer of the browser: ${e.message}`
+        )
+      )
+    );
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
   const { port } = server.address() as AddressInfo;
   return {
     redirectUri: `http://127.0.0.1:${port}/callback`,
@@ -236,17 +243,30 @@ function toCredentials(
   };
 }
 
+function queryOfPastedAddress(text: string) {
+  try {
+    return new URL(text.trim()).searchParams;
+  } catch {
+    throw new Error(
+      'The pasted text is not an address. Run "currents login" again.'
+    );
+  }
+}
+
 /** Loopback authorization code flow with PKCE (RFC 8252, RFC 7636). */
 export async function authorize({
   apiUrl,
   browser,
   onUrl,
   timeoutMs = LOGIN_TIMEOUT_MS,
+  pastedRedirect,
 }: {
   apiUrl: string;
   browser: boolean;
   onUrl: (url: string) => void;
   timeoutMs?: number;
+  /** The address the browser was sent to after the approval, pasted by the person. */
+  pastedRedirect?: Promise<string>;
 }): Promise<OAuthCredentials> {
   const { metadata, resource } = await discover(apiUrl);
   const verifier = randomBytes(32).toString('base64url');
@@ -274,6 +294,7 @@ export async function authorize({
     let timer: NodeJS.Timeout | undefined;
     const query = await Promise.race([
       loopback.received,
+      ...(pastedRedirect ? [pastedRedirect.then(queryOfPastedAddress)] : []),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () =>
@@ -287,6 +308,12 @@ export async function authorize({
       }),
     ]).finally(() => clearTimeout(timer));
 
+    // The loopback listener checks the state itself; a pasted address is checked here.
+    if (query.get('state') !== state) {
+      throw new Error(
+        'The pasted address is not the answer to this login. Run "currents login" again.'
+      );
+    }
     // RFC 9207: a response from another issuer is a mix-up attack.
     const iss = query.get('iss');
     if (iss && iss !== metadata.issuer) {
