@@ -107,24 +107,26 @@ describe('canOpenBrowser', () => {
 
 describe('assertOwnEndpoint', () => {
   it.each([
-    ['https://api.currents.dev/api/auth/oauth2/token', true],
-    ['https://evil.test/token', false],
-    ['http://api.currents.dev/token', false],
-  ])('%s → %s', (endpoint, allowed) => {
-    const check = () =>
-      assertOwnEndpoint('https://api.currents.dev', endpoint, 'token_endpoint');
+    ['https://api.currents.dev', 'https://api.currents.dev/token', true],
+    ['https://api.currents.dev', 'https://API.currents.dev:8443/token', true],
+    ['https://api.currents.dev', 'https://id.currents.dev/token', true],
+    ['https://api.currents.dev', 'https://auth.api.currents.dev/token', true],
+    ['https://api.currents.dev', 'https://currents.dev/token', true],
+    ['https://api.currents.dev', 'http://api.currents.dev/token', false],
+    ['https://api.currents.dev', 'https://evil.example/token', false],
+    ['https://api.currents.dev', 'https://currents.dev.evil.example/t', false],
+    ['https://api.currents.dev', 'https://xcurrents.dev/token', false],
+    ['http://currents.internal:4000', 'http://currents.internal/token', true],
+    ['http://currents.internal', 'https://id.currents.internal/token', true],
+    ['http://currents.internal', 'http://other.internal/token', false],
+    ['https://10.0.0.5', 'https://10.0.0.5:8443/token', true],
+    ['https://10.0.0.5', 'https://0.0.5/token', false],
+    ['http://localhost:4000', 'http://localhost:4000/token', true],
+    ['http://localhost:4000', 'http://localhost:5000/token', false],
+  ])('API %s, endpoint %s → %s', (apiUrl, endpoint, allowed) => {
+    const check = () => assertOwnEndpoint(apiUrl, endpoint, 'token_endpoint');
     if (allowed) expect(check).not.toThrow();
-    else expect(check).toThrow(/not the API's own origin/);
-  });
-
-  it('allows http when the API URL is http on the same origin', () => {
-    expect(() =>
-      assertOwnEndpoint(
-        'http://currents.internal:4000',
-        'http://currents.internal:4000/token',
-        'token_endpoint'
-      )
-    ).not.toThrow();
+    else expect(check).toThrow(/not on the API's host or its domain/);
   });
 });
 

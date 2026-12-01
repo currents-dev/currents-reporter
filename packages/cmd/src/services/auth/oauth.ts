@@ -5,7 +5,7 @@ import { escape } from 'lodash';
 import { createHash, randomBytes } from 'crypto';
 import http from 'http';
 import { setTimeout as sleep } from 'timers/promises';
-import { AddressInfo } from 'net';
+import { AddressInfo, isIP } from 'net';
 import { getTimeout } from '../../http/httpConfig';
 import {
   getDelay,
@@ -106,10 +106,35 @@ async function postForm<T>(
   }
 }
 
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
 /**
- * The endpoints the server advertises must be on the API's own origin, so
- * that the refresh token is only sent to the server it came from. A `.env`
- * that sets the API URL itself still points `login` wherever it likes.
+ * Whether `host` is the API host, a subdomain of it, or a host in the domain
+ * above it, as id.currents.dev for api.currents.dev. The domain above counts
+ * only when it still has two labels: for currents.internal it would be
+ * `internal`. There is no public suffix list, so for api.example.co.uk any
+ * host in co.uk passes.
+ */
+function isApiHostOrDomain(apiHost: string, host: string) {
+  if (host === apiHost || host.endsWith(`.${apiHost}`)) {
+    return true;
+  }
+  if (isIP(apiHost.replace(/^\[|\]$/g, ''))) {
+    return false;
+  }
+  const parent = apiHost.split('.').slice(1);
+  return (
+    parent.length >= 2 &&
+    (host === parent.join('.') || host.endsWith(`.${parent.join('.')}`))
+  );
+}
+
+/**
+ * The endpoints the server advertises must be on the API host or its domain,
+ * on any port, over HTTPS unless the API URL itself is HTTP. On a loopback
+ * address they must be on the API's own origin. This keeps the refresh token
+ * on the servers of the installation it came from. A `.env` that sets the
+ * API URL itself still points `login` wherever it likes.
  */
 export function assertOwnEndpoint(
   apiUrl: string,
@@ -118,9 +143,14 @@ export function assertOwnEndpoint(
 ) {
   const api = new URL(apiUrl);
   const url = new URL(endpoint);
-  if (url.origin !== api.origin) {
+  const allowed = LOOPBACK_HOSTS.includes(api.hostname)
+    ? url.origin === api.origin
+    : (url.protocol === 'https:' ||
+        (url.protocol === 'http:' && api.protocol === 'http:')) &&
+      isApiHostOrDomain(api.hostname, url.hostname);
+  if (!allowed) {
     throw new Error(
-      `${api.origin} advertised ${name} at ${printable(url.origin)}, which is not the API's own origin`
+      `${api.origin} advertised ${name} at ${printable(url.origin)}, which is not on the API's host or its domain`
     );
   }
 }
