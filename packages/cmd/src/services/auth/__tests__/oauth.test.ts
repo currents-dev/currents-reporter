@@ -20,6 +20,7 @@ import {
   assertOwnEndpoint,
   authorize,
   canOpenBrowser,
+  OAuthEndpointError,
   OAuthLoginError,
   refresh,
   SCOPES,
@@ -405,6 +406,26 @@ describe('refresh', () => {
     ).toHaveLength(2);
     expect(urls.filter((u) => u === '/token')).toHaveLength(1);
   });
+
+  it.each([
+    ['a 502', { status: 502, json: {} }, 502, '/token answered HTTP 502'],
+    ['no answer', { destroy: true }, undefined, '/token failed: ECONNRESET'],
+  ] as const)(
+    'fails with OAuthEndpointError on %s from the token endpoint',
+    async (_name, response, status, message) => {
+      tokenResponse = () => response;
+
+      const error = await refresh({ ...stored, apiUrl: server.url }).catch(
+        (e) => e
+      );
+
+      expect(error).toBeInstanceOf(OAuthEndpointError);
+      expect(error).not.toBeInstanceOf(OAuthLoginError);
+      expect(error.status).toBe(status);
+      expect(error.message).toBe(message);
+      expect(error.message).not.toContain('old-rt');
+    }
+  );
 
   it('fails with OAuthLoginError when the refresh token is refused', async () => {
     tokenResponse = () => ({ status: 400, json: { error: 'invalid_grant' } });

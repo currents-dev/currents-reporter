@@ -26,6 +26,22 @@ export const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 /** The login was refused, expired or cannot be used; `currents login` fixes it. */
 export class OAuthLoginError extends Error {}
 
+/**
+ * A token or revoke request that got no answer, or an answer other than an
+ * OAuth refusal, such as a 502. `status` is undefined when there was no
+ * answer. Not an HttpError: callers report those as errors of their own
+ * request.
+ */
+export class OAuthEndpointError extends Error {
+  constructor(
+    message: string,
+    public status: number | undefined,
+    public code: string | undefined
+  ) {
+    super(message);
+  }
+}
+
 export type AuthServerMetadata = {
   issuer: string;
   authorization_endpoint: string;
@@ -95,14 +111,19 @@ async function postForm<T>(
     const { error, error_description } =
       (isHttpError(e) && e.response?.data) || {};
     const status = isHttpError(e) ? e.status : undefined;
+    const detail = [error, error_description].filter(Boolean).join(' ');
     let message = status
-      ? `${new URL(url).pathname} answered HTTP ${status}: ${error ?? ''} ${error_description ?? ''}`.trim()
+      ? `${new URL(url).pathname} answered HTTP ${status}${detail ? `: ${detail}` : ''}`
       : `${new URL(url).pathname} failed: ${isHttpError(e) ? e.code : (e as Error).message}`;
     message = printable(secrets.reduce(redactSecret, message));
     // A refused code or refresh token: the login was revoked or has expired.
     throw error === 'invalid_grant'
       ? new OAuthLoginError(message)
-      : new Error(message);
+      : new OAuthEndpointError(
+          message,
+          status,
+          isHttpError(e) ? e.code : undefined
+        );
   }
 }
 

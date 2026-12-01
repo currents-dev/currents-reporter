@@ -172,20 +172,21 @@ describe('credentials', () => {
     expect(await readCredentials()).toMatchObject({ accessToken: 'second-at' });
   });
 
-  it('keeps the mode of a directory of another user', async () => {
+  it('keeps the mode of an existing directory', async () => {
     await fs.chmod(configDir, 0o755);
-    vi.spyOn(process, 'getuid').mockReturnValue(-2);
     await login();
 
     expect((await fs.stat(configDir)).mode & 0o777).toBe(0o755);
     expect((await fs.stat(getCredentialsPath())).mode & 0o777).toBe(0o600);
   });
 
-  it('makes an existing directory readable by the owner only', async () => {
-    await fs.chmod(configDir, 0o755);
+  it('creates the directory readable by the owner only', async () => {
+    vi.stubEnv('CURRENTS_CONFIG_DIR', path.join(configDir, 'new'));
     await login();
 
-    expect((await fs.stat(configDir)).mode & 0o777).toBe(0o700);
+    expect((await fs.stat(path.join(configDir, 'new'))).mode & 0o777).toBe(
+      0o700
+    );
   });
 
   it('uses XDG_CONFIG_HOME when it is absolute', () => {
@@ -350,11 +351,16 @@ describe('getLoginCredentials', () => {
     );
   });
 
-  it('does not use a login of another REST API', async () => {
+  it('does not use a login of another REST API, and says so', async () => {
     await login({ apiUrl: 'https://api.currents.dev', expiresAt: 0 });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 
     expect(await getLoginCredentials()).toBeNull();
     expect(server.requests).toEqual([]);
+    const origin = new URL(server.url).origin;
+    expect(log.mock.calls.flat().join('\n')).toContain(
+      `The stored login is for https://api.currents.dev, not ${origin}. Run "currents login" to replace it with a login for ${origin}.`
+    );
   });
 });
 

@@ -128,6 +128,28 @@ it('says when it cannot open the browser', async () => {
   );
 });
 
+it('offers to paste the address also when it opens the browser', async () => {
+  const isTTY = process.stdin.isTTY;
+  process.stdin.isTTY = true;
+  vi.mocked(canOpenBrowser).mockReturnValue(true);
+  vi.mocked(authorize).mockImplementation(async ({ onUrl }) => {
+    onUrl('https://api.example.test/authorize');
+    return credentials('new');
+  });
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+  try {
+    await handleLogin({ browser: true });
+  } finally {
+    process.stdin.isTTY = isTTY;
+  }
+
+  expect(openBrowser).toHaveBeenCalled();
+  expect(log.mock.calls.flat().join('\n')).toContain(
+    'Copy the address of that page and paste it here.'
+  );
+});
+
 it('fails before opening the browser when the login cannot be saved', async () => {
   const file = path.join(configDir, 'file');
   await fs.writeFile(file, '');

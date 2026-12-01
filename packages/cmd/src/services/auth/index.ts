@@ -53,12 +53,15 @@ export function explainRefusedLogin(e: unknown) {
  */
 async function readLoginForRestApi() {
   const credentials = await readCredentials();
-  if (
-    credentials &&
-    new URL(credentials.apiUrl).origin !==
-      new URL(requireRestAPIBaseUrl()).origin
-  ) {
-    debug('The stored login is for another REST API URL');
+  if (!credentials) {
+    return null;
+  }
+  const storedOrigin = new URL(credentials.apiUrl).origin;
+  const restOrigin = new URL(requireRestAPIBaseUrl()).origin;
+  if (storedOrigin !== restOrigin) {
+    warn(
+      `The stored login is for ${storedOrigin}, not ${restOrigin}. Run "currents login" to replace it with a login for ${restOrigin}.`
+    );
     return null;
   }
   return credentials;
@@ -222,12 +225,12 @@ export async function handleLogin({
           })),
       onUrl: (url) => {
         info(
-          `${useBrowser ? 'Opening' : 'Open'} this link to log in to Currents:\n\n  ${printable(url)}\n\nWaiting for approval in the browser…${useBrowser ? '' : pasteHint}`
+          `${useBrowser ? 'Opening' : 'Open'} this link to log in to Currents:\n\n  ${printable(url)}\n\nWaiting for approval in the browser…${pasteHint}`
         );
         if (useBrowser) {
           openBrowser(url, (e) =>
             warn(
-              `Could not open a browser (${e.message}). Open the link above yourself.${pasteHint}`
+              `Could not open a browser (${e.message}). Open the link above yourself.`
             )
           );
         }

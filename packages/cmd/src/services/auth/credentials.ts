@@ -1,15 +1,6 @@
 import { randomBytes } from 'crypto';
 import { constants } from 'fs';
-import {
-  access,
-  chmod,
-  mkdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from 'fs/promises';
+import { access, mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
 import os from 'os';
 import path from 'path';
 
@@ -89,12 +80,9 @@ export async function readCredentials(): Promise<OAuthCredentials | null> {
 export async function writeCredentials(login: OAuthCredentials) {
   const file = getCredentialsPath();
   const dir = path.dirname(file);
+  // `mode` applies only to the directories `mkdir` creates. An existing one,
+  // such as a directory shared with a team, keeps its mode; the file is 0600.
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  // `mode` applies only to the directories `mkdir` creates. A directory of
-  // another user, such as a shared volume, keeps its mode: chmod would fail.
-  if ((await stat(dir)).uid === process.getuid?.()) {
-    await chmod(dir, 0o700);
-  }
   const content: CredentialsFile = { login };
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
   try {
