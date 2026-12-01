@@ -11,6 +11,7 @@ const attempt = (over: Partial<TestRecordAttempt> = {}): TestRecordAttempt => ({
   status: 'passed',
   duration: 1200,
   done: false,
+  lastStep: null,
   ...over,
 });
 
@@ -26,10 +27,20 @@ const record = (over: Partial<TestRecord> = {}): TestRecord => ({
   ...over,
 });
 
+const step = (id: string, done = false) => ({
+  id,
+  done,
+  title: `step ${id}`,
+  category: 'pw:api',
+  duration: 30,
+});
+
 describe('RecordEvents', () => {
-  it('begins and ends each attempt once', () => {
+  it('begins a test once and follows its current step', () => {
     const events = new RecordEvents();
-    expect(events.next(record())).toEqual([
+    expect(
+      events.next(record({ attempts: [attempt({ lastStep: step('s1') })] }))
+    ).toEqual([
       {
         type: 'testBegin',
         testId: 'r1',
@@ -39,10 +50,38 @@ describe('RecordEvents', () => {
         worker: 'm1/1',
         retry: 0,
       },
+      {
+        type: 'stepBegin',
+        testId: 'r1',
+        stepId: 's1',
+        title: 'step s1',
+        category: 'pw:api',
+      },
     ]);
-    expect(events.next(record())).toEqual([]);
-    const done = record({ done: true, attempts: [attempt({ done: true })] });
-    expect(events.next(done)).toEqual([
+    expect(
+      events.next(record({ attempts: [attempt({ lastStep: step('s1') })] }))
+    ).toEqual([]);
+    expect(
+      events.next(record({ attempts: [attempt({ lastStep: step('s2') })] }))
+    ).toEqual([
+      { type: 'stepEnd', testId: 'r1', stepId: 's1', durationMs: 0 },
+      {
+        type: 'stepBegin',
+        testId: 'r1',
+        stepId: 's2',
+        title: 'step s2',
+        category: 'pw:api',
+      },
+    ]);
+    expect(
+      events.next(
+        record({
+          done: true,
+          attempts: [attempt({ done: true, lastStep: step('s2', true) })],
+        })
+      )
+    ).toEqual([
+      { type: 'stepEnd', testId: 'r1', stepId: 's2', durationMs: 30 },
       {
         type: 'testEnd',
         testId: 'r1',
@@ -52,39 +91,190 @@ describe('RecordEvents', () => {
         error: undefined,
       },
     ]);
-    expect(events.next(done)).toEqual([]);
+    expect(
+      events.next(record({ done: true, attempts: [attempt({ done: true })] }))
+    ).toEqual([]);
   });
 
-  it('names the machine alone as the worker without a parallel index', () => {
-    const out = new RecordEvents().next(
-      record({ attempts: [attempt({ parallelIndex: null })] })
+  it('reports a step that began and ended between two reads once', () => {
+    const events = new RecordEvents();
+    const error = {
+      message: 'Error: wrong total',
+      location: { file: 'tests/cart.spec.ts', line: 22 },
+    };
+    const missed = record({
+      attempts: [attempt({ lastStep: { ...step('s1', true), error } })],
+    });
+    expect(events.next(missed)).toEqual([
+      {
+        type: 'testBegin',
+        testId: 'r1',
+        title: ['auth', 'logs in'],
+        file: 'login.spec.ts',
+        project: 'chromium',
+        worker: 'm1/1',
+        retry: 0,
+      },
+      {
+        type: 'stepBegin',
+        testId: 'r1',
+        stepId: 's1',
+        title: 'step s1',
+        category: 'pw:api',
+      },
+      {
+        type: 'stepEnd',
+        testId: 'r1',
+        stepId: 's1',
+        durationMs: 30,
+        error: 'Error: wrong total',
+        errorDetail: { location: error.location },
+      },
+    ]);
+    expect(events.next(missed)).toEqual([]);
+  });
+
+  it.each([
+    [undefined, ['testBegin', 'testEnd']],
+    [{ message: 'boom' }, ['testBegin', 'stepBegin', 'stepEnd', 'testEnd']],
+  ])(
+    'reports the missed last step of a done attempt with error %o as %o',
+    (error, types) => {
+      const out = new RecordEvents().next(
+        record({
+          done: true,
+          attempts: [
+            attempt({
+              done: true,
+              status: error ? 'failed' : 'passed',
+              lastStep: { ...step('s1', true), error },
+            }),
+          ],
+        })
+      );
+      expect(out.map((e) => e.type)).toEqual(types);
+    }
+  );
+
+  it('ignores an older record whose step has ended', () => {
+    const events = new RecordEvents();
+    const withStep = (lastStep: TestRecordAttempt['lastStep']) =>
+      record({ attempts: [attempt({ lastStep })] });
+    events.next(withStep(step('s1')));
+    events.next(withStep(step('s2')));
+    expect(events.next(withStep(step('s1')))).toEqual([]);
+    expect(events.next(withStep(step('s1', true)))).toEqual([]);
+    expect(
+      events.next(withStep({ ...step('s2', true), error: { message: 'boom' } }))
+    ).toEqual([
+      {
+        type: 'stepEnd',
+        testId: 'r1',
+        stepId: 's2',
+        durationMs: 30,
+        error: 'boom',
+      },
+    ]);
+  });
+
+  it('ignores an older record whose step started before the open one', () => {
+    const events = new RecordEvents();
+    const withStep = (lastStep: TestRecordAttempt['lastStep']) =>
+      record({ attempts: [attempt({ lastStep })] });
+    const at = (second: number) =>
+      `2026-12-01T00:00:${String(second).padStart(2, '0')}.000Z`;
+    events.next(withStep({ ...step('s2'), startTime: at(5) }));
+    expect(events.next(withStep({ ...step('s0'), startTime: at(1) }))).toEqual(
+      []
     );
-    expect(out[0]).toMatchObject({ type: 'testBegin', worker: 'm1' });
+    expect(events.next(withStep(null))).toEqual([]);
+    expect(
+      events.next(
+        withStep({
+          ...step('s2', true),
+          startTime: at(5),
+          error: { message: 'boom' },
+        })
+      )
+    ).toEqual([
+      {
+        type: 'stepEnd',
+        testId: 'r1',
+        stepId: 's2',
+        durationMs: 30,
+        error: 'boom',
+      },
+    ]);
   });
 
-  it('passes on the error, its location and snippet', () => {
+  it('ends a step with its error', () => {
+    const events = new RecordEvents();
+    events.next(record({ attempts: [attempt({ lastStep: step('s1') })] }));
     const error = {
       message: 'Error: wrong total',
       snippet: '> 22 |   expect(total).toBe(2);',
       location: { file: 'tests/cart.spec.ts', line: 22 },
     };
+    expect(
+      events.next(
+        record({
+          attempts: [attempt({ lastStep: { ...step('s1', true), error } })],
+        })
+      )
+    ).toEqual([
+      {
+        type: 'stepEnd',
+        testId: 'r1',
+        stepId: 's1',
+        durationMs: 30,
+        error: 'Error: wrong total',
+        errorDetail: { location: error.location, snippet: error.snippet },
+      },
+    ]);
+  });
+
+  it('reads a missing parallel index and step category', () => {
     const out = new RecordEvents().next(
       record({
-        done: true,
-        state: 'failed',
-        attempts: [attempt({ done: true, status: 'failed', error })],
+        attempts: [
+          attempt({
+            parallelIndex: null,
+            lastStep: { ...step('s1'), category: null },
+          }),
+        ],
       })
     );
+    expect(out[0]).toMatchObject({ type: 'testBegin', worker: 'm1' });
     expect(out[1]).toEqual({
-      type: 'testEnd',
+      type: 'stepBegin',
       testId: 'r1',
-      status: 'failed',
-      durationMs: 1200,
-      retry: 0,
-      error: 'Error: wrong total',
-      errorDetail: { location: error.location, snippet: error.snippet },
+      stepId: 's1',
+      title: 'step s1',
+      category: undefined,
     });
   });
+
+  it.each([
+    ['beforeEach', 'beforeEach'],
+    [null, undefined],
+    [undefined, undefined],
+  ] as const)(
+    'passes on hook %o of a step as %o and keeps its category',
+    (hook, expected) => {
+      const lastStep = { ...step('g1'), title: 'Navigate to "/"', hook };
+      const event = new RecordEvents().next(
+        record({ attempts: [attempt({ lastStep })] })
+      )[1];
+      expect(event).toEqual({
+        type: 'stepBegin',
+        testId: 'r1',
+        stepId: 'g1',
+        title: 'Navigate to "/"',
+        category: 'pw:api',
+        hook: expected,
+      });
+    }
+  );
 
   it('reports each attempt and marks the last one flaky', () => {
     const events = new RecordEvents();

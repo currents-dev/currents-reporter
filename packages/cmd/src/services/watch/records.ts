@@ -1,4 +1,5 @@
 import type {
+  StepHook,
   TerminalErrorDetail,
   TerminalRunEvent,
   TestEndStatus,
@@ -18,6 +19,17 @@ export type TestRecordAttempt = {
   duration: number;
   done: boolean;
   error?: RecordError | null;
+  lastStep?: {
+    id: string;
+    done: boolean;
+    title: string;
+    category: string | null;
+    /** The hook or fixture the step runs in; older servers do not send it. */
+    hook?: StepHook | null;
+    duration: number;
+    startTime?: string | null;
+    error?: RecordError | null;
+  } | null;
 };
 
 /**
@@ -44,6 +56,10 @@ export type TestRecord = {
 type Seen = {
   begun: Set<number>;
   ended: Set<number>;
+  step?: string;
+  /** When `step` started, in milliseconds since the epoch. */
+  stepStartedAt?: number;
+  endedSteps: Set<string>;
   /** The last attempt was reported with the result of the done record. */
   doneEnded?: boolean;
 };
@@ -60,7 +76,7 @@ export class RecordEvents {
     const testId = record.recordId;
     let seen = this.seen.get(testId);
     if (!seen) {
-      seen = { begun: new Set(), ended: new Set() };
+      seen = { begun: new Set(), ended: new Set(), endedSteps: new Set() };
       this.seen.set(testId, seen);
     }
     const events: TerminalRunEvent[] = [];
@@ -86,6 +102,8 @@ export class RecordEvents {
       }
       if (seen.ended.has(retry)) continue;
 
+      events.push(...lastStepEvents(testId, attempt, seen));
+
       if (attempt.done) {
         seen.ended.add(retry);
         const final = record.done && attempt === last;
@@ -104,6 +122,88 @@ export class RecordEvents {
     }
     return events;
   }
+}
+
+function lastStepEvents(
+  testId: string,
+  attempt: TestRecordAttempt,
+  seen: Seen
+): TerminalRunEvent[] {
+  const events: TerminalRunEvent[] = [];
+  // Records carry only the latest step, so a step in between two fetches
+  // is never reported. Older servers do not send `hook`, so a step inside a
+  // hook or fixture prints as a step of the test.
+  const step = attempt.lastStep;
+  // A record older than one already read, as when a reconnect reads another
+  // copy of the database: its step has ended, it started before the open
+  // step, or the attempt has no step yet.
+  if (step && seen.endedSteps.has(step.id)) return events;
+  if (
+    seen.step &&
+    !attempt.done &&
+    (!step ||
+      (step.startTime &&
+        seen.stepStartedAt !== undefined &&
+        Date.parse(step.startTime) < seen.stepStartedAt))
+  ) {
+    return events;
+  }
+  const open = step && !step.done && !attempt.done ? step : undefined;
+  if (seen.step && seen.step !== open?.id) {
+    const ended = step?.id === seen.step ? step : undefined;
+    events.push(stepEnd(testId, seen.step, ended));
+    seen.endedSteps.add(seen.step);
+    seen.step = undefined;
+  }
+  if (open && seen.step !== open.id) {
+    seen.step = open.id;
+    seen.stepStartedAt = open.startTime
+      ? Date.parse(open.startTime)
+      : undefined;
+    events.push(stepBegin(testId, open));
+  }
+  // A step that began and ended between two reads. Of a done attempt, only a
+  // step with an error is reported: otherwise the first snapshot of a run
+  // under way prints the last step of every finished test.
+  if (
+    step &&
+    !open &&
+    !seen.endedSteps.has(step.id) &&
+    (!attempt.done || step.error)
+  ) {
+    events.push(stepBegin(testId, step), stepEnd(testId, step.id, step));
+    seen.endedSteps.add(step.id);
+  }
+  return events;
+}
+
+type LastStep = NonNullable<TestRecordAttempt['lastStep']>;
+
+function stepBegin(testId: string, step: LastStep): TerminalRunEvent {
+  return {
+    type: 'stepBegin',
+    testId,
+    stepId: step.id,
+    title: step.title,
+    category: step.category ?? undefined,
+    hook: step.hook ?? undefined,
+  };
+}
+
+/** `step` is the record's step when it is the one that ended. */
+function stepEnd(
+  testId: string,
+  stepId: string,
+  step: LastStep | undefined
+): TerminalRunEvent {
+  return {
+    type: 'stepEnd',
+    testId,
+    stepId,
+    durationMs: step?.duration ?? 0,
+    error: step?.error?.message ?? undefined,
+    errorDetail: errorDetail(step?.error),
+  };
 }
 
 function errorDetail(

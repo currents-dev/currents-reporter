@@ -15,6 +15,26 @@ export type TerminalRunEvent =
       retry: number;
     }
   | {
+      type: 'stepBegin';
+      testId: string;
+      stepId: string;
+      title: string;
+      category?: string;
+      location?: { file: string; line: number };
+      /** The step this one runs inside; none for a step at the top of the test. */
+      parentStepId?: string;
+      /** The hook or fixture the step runs in; none for a step of the test. */
+      hook?: StepHook;
+    }
+  | {
+      type: 'stepEnd';
+      testId: string;
+      stepId: string;
+      durationMs: number;
+      error?: string;
+      errorDetail?: TerminalErrorDetail;
+    }
+  | {
       type: 'testEnd';
       testId: string;
       status: TestEndStatus;
@@ -35,6 +55,15 @@ export type TerminalErrorDetail = {
   location?: { file: string; line: number };
   snippet?: string;
 };
+
+/** `before` and `after` are fixtures and Playwright's Before and After Hooks steps. */
+export type StepHook =
+  | 'before'
+  | 'beforeAll'
+  | 'beforeEach'
+  | 'afterEach'
+  | 'afterAll'
+  | 'after';
 
 export type TestEndStatus =
   | 'passed'
