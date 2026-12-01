@@ -389,6 +389,25 @@ describe('watchRun', () => {
       expect(clockSleep.mock.calls.map(([ms]) => ms)).toEqual([30_000, 60_000]);
     });
 
+    it('gives an outage after an answered failure its own 5 minutes', async () => {
+      const outage = (minutes: number) =>
+        Array(Math.ceil((minutes * 60_000) / 15_000)).fill(unreachable);
+      streams(
+        ...outage(4),
+        new Error('Currents answered 500 to the run stream'),
+        ...outage(4),
+        [
+          {
+            event: 'runEnd',
+            data: { status: 'PASSED', completionState: 'COMPLETE' },
+          },
+        ]
+      );
+      expect(await watchRun(getKey, 'run1', () => {}, clockSleep)).toBe(
+        'passed'
+      );
+    });
+
     it('goes on when the network comes back', async () => {
       streams(...Array(10).fill(unreachable), [
         {

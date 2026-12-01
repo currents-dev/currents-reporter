@@ -141,8 +141,10 @@ export async function watchRun(
       if (isUnavailable(e)) {
         waitingSince ??= Date.now();
         if (Date.now() - waitingSince >= MAX_WAITING_MS) throw e;
-      } else if (++answeredFailures >= MAX_FAILED_CONNECTIONS) {
-        throw e;
+      } else {
+        // The server answered: a later outage gets its own 5 minutes.
+        waitingSince = undefined;
+        if (++answeredFailures >= MAX_FAILED_CONNECTIONS) throw e;
       }
       debug('Run stream failed, reconnecting: %o', e);
       if (!reconnecting) {
