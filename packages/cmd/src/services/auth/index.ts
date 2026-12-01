@@ -78,9 +78,16 @@ async function refreshAndStore(credentials: OAuthCredentials) {
     await writeCredentials(refreshed);
   } catch (e) {
     // Without the old token in the file, the next command cannot send it.
-    await deleteCredentials().catch(() => {});
+    const deleted = await deleteCredentials().then(
+      () => true,
+      () => false
+    );
     warn(
-      `Could not save the refreshed login: ${(e as Error).message}. Run "currents login" again before the next command.`
+      `Could not save the refreshed login: ${(e as Error).message}. ${
+        deleted
+          ? 'Run "currents login" again before the next command.'
+          : `Delete ${getCredentialsPath()} and run "currents login" again before the next command: the login in it no longer works, and using it logs out every currents-cli login of your user.`
+      }`
     );
   }
   return refreshed;

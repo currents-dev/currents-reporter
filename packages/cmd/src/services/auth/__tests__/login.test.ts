@@ -1,3 +1,4 @@
+import { constants as fsConstants } from 'fs';
 import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
@@ -23,6 +24,19 @@ import {
   readCredentials,
   writeCredentials,
 } from '../credentials';
+
+// Root, as in the CI container, can write to any directory whatever its mode.
+let denyWrite = false;
+vi.mock('fs/promises', async (importOriginal) => {
+  const fsPromises = await importOriginal<typeof import('fs/promises')>();
+  return {
+    ...fsPromises,
+    access: (file: string, mode?: number) =>
+      denyWrite && mode === fsConstants.W_OK
+        ? Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' }))
+        : fsPromises.access(file, mode),
+  };
+});
 
 vi.mock('../../../http/httpRetry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../http/httpRetry')>()),
@@ -250,14 +264,14 @@ describe('getLoginCredentials', () => {
 
   it('does not refresh when the refreshed login could not be saved', async () => {
     await login({ expiresAt: 0 });
-    await fs.chmod(configDir, 0o500);
+    denyWrite = true;
 
     try {
       await expect(getLoginCredentials()).rejects.toThrow(
         `${configDir} is not writable`
       );
     } finally {
-      await fs.chmod(configDir, 0o700);
+      denyWrite = false;
     }
     expect(server.requests.some((r) => r.url === '/token')).toBe(false);
   });
@@ -275,9 +289,9 @@ describe('getLoginCredentials', () => {
     expect(await getLoginCredentials()).toMatchObject({
       accessToken: 'new-at',
     });
-    expect(log.mock.calls.flat().join('\n')).toContain(
-      'Could not save the refreshed login'
-    );
+    const output = log.mock.calls.flat().join('\n');
+    expect(output).toContain('Could not save the refreshed login');
+    expect(output).toContain(`Delete ${getCredentialsPath()}`);
   });
 
   it('asks to log in again when the refresh token is refused twice', async () => {
