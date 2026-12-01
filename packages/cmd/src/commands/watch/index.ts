@@ -3,7 +3,11 @@ import { toApiError } from '../../api';
 import { missingKeyHints, sharedConfigKeys } from '../../config/keys';
 import { watchRun, type WithApiKey } from '../../services/watch';
 import { createLinePrinter } from '../../services/watch/print';
-import { explainRefusedLogin } from '../../services/auth';
+import {
+  explainRefusedLogin,
+  withLoginRefreshOn401,
+} from '../../services/auth';
+import { OAuthLoginError } from '../../services/auth/oauth';
 import { resolveApiKey } from '../api/request';
 import { apiKeyOption, debugOption } from '../options';
 import { commandHandler, printLogsToStderr, writeStdout } from '../utils';
@@ -45,7 +49,26 @@ export const getWatchCommand = () => {
               `An API key is required: pass ${sharedConfigKeys.apiKey.cli} or set ${sharedConfigKeys.apiKey.env}; ${missingKeyHints.apiKey}`
             );
           }
-          return request(resolved.apiKey);
+          if (!resolved.fromLogin) return request(resolved.apiKey);
+          let calls = 0;
+          let refusedAfterRefresh = false;
+          try {
+            return await withLoginRefreshOn401(resolved.apiKey, (token) => {
+              const afterRefresh = ++calls > 1;
+              return request(token).catch((e) => {
+                refusedAfterRefresh =
+                  afterRefresh && (e as { status?: unknown }).status === 401;
+                throw e;
+              });
+            });
+          } catch (e) {
+            // A 401 after the refresh: withLoginRefreshOn401 replaces it with
+            // an Error that watchRun would retry. A refresh that fails on the
+            // network is retried.
+            throw refusedAfterRefresh
+              ? new OAuthLoginError((e as Error).message)
+              : e;
+          }
         };
         // The reader of a pipe left, as `| head` does after its lines:
         // nothing more can be printed. With --exit-status the result of the
