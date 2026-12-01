@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getDelay, getRetryAfterMs, isRetriableRestError } from '../httpRetry';
+import {
+  getDelay,
+  getRetryAfterMs,
+  isRetriableRestError,
+  parseRetryAfterMs,
+} from '../httpRetry';
 import { HttpError } from '../send';
 
 const error = (
@@ -78,6 +83,17 @@ describe('Retry-After', () => {
       )
     ).toBe(10000);
     expect(getRetryAfterMs(error('post', { status: 429 }))).toBeUndefined();
+  });
+
+  it.each([
+    ['30', 30_000],
+    ['Fri, 02 Oct 2026 00:00:10 GMT', 10_000],
+    [null, undefined],
+    ['soon', undefined],
+  ])('reads the header value %o', (value, ms) => {
+    expect(parseRetryAfterMs(value, Date.parse('2026-10-02T00:00:00Z'))).toBe(
+      ms
+    );
   });
 
   it('waits as long as the server asks, else the default delays', () => {
