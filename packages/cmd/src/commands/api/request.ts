@@ -4,6 +4,8 @@ import {
   Option,
 } from '@commander-js/extra-typings';
 import { sharedConfigKeys } from '../../config/keys';
+import { getLoginCredentials } from '../../services/auth';
+import { CredentialsReadError } from '../../services/auth/credentials';
 import {
   ApiRequestOptions,
   Field,
@@ -106,6 +108,28 @@ export function getConfiguredApiKey(
   return apiKey?.trim() ? apiKey : undefined;
 }
 
+/** --api-key, then CURRENTS_API_KEY, then the access token of `currents login`. */
+export async function resolveApiKey(
+  apiKey: string | undefined,
+  apiKeySource: string | undefined
+): Promise<{ apiKey?: string; fromLogin: boolean }> {
+  const configured = getConfiguredApiKey(apiKey, apiKeySource);
+  if (configured) return { apiKey: configured, fromLogin: false };
+  let login;
+  try {
+    login = await getLoginCredentials();
+  } catch (e) {
+    if (e instanceof CredentialsReadError) {
+      const { cli, env } = sharedConfigKeys.apiKey;
+      throw new Error(
+        `${e.message}. Fix its permissions, or pass ${cli} or set ${env}; in CI, run \`currents ci auth get-api-token\` and set ${env} to its output`
+      );
+    }
+    throw e;
+  }
+  return { apiKey: login?.accessToken, fromLogin: !!login };
+}
+
 export async function apiRequestHandler(
   path: string,
   options: ApiRequestOptions,
@@ -113,10 +137,14 @@ export async function apiRequestHandler(
 ) {
   await commandHandler(async (opts) => {
     printLogsToStderr();
-    const apiKey = getConfiguredApiKey(
+    const { apiKey, fromLogin } = await resolveApiKey(
       opts.apiKey,
       command.getOptionValueSource('apiKey')
     );
-    await handleApiRequest(path, { ...opts, apiKey });
+    await handleApiRequest(path, {
+      ...opts,
+      apiKey,
+      withStoredLogin: fromLogin,
+    });
   }, options);
 }

@@ -5,6 +5,7 @@ import { requestRestApi } from '../../api';
 import { sharedConfigKeys } from '../../config/keys';
 import { getValidatedConfig } from '../../config/utils';
 import { getRestAPIBaseUrl } from '../../http/httpConfig';
+import { withLoginRefreshOn401 } from '../auth';
 import { HttpResponse, isHttpError, isRefusedRequest } from '../../http/send';
 
 const debug = _debug.extend('api');
@@ -20,6 +21,8 @@ export type ApiRequestOptions = {
   header?: Field[];
   include?: boolean;
   debug?: boolean;
+  /** `apiKey` is the access token of `currents login`. */
+  withStoredLogin?: boolean;
 };
 
 /**
@@ -163,7 +166,17 @@ export async function handleApiRequest(
 
   const request = await buildRequest(path, options);
   try {
-    const response = await requestRestApi(apiKey as string, request);
+    const send = (key: string) => requestRestApi(key, request);
+    // The request is built once: a body read from stdin cannot be read again.
+    // A --header Authorization replaces the stored token, which is then not sent.
+    const sendsStoredLogin =
+      options.withStoredLogin &&
+      !Object.keys(request.headers).some(
+        (name) => name.toLowerCase() === 'authorization'
+      );
+    const response = sendsStoredLogin
+      ? await withLoginRefreshOn401(apiKey as string, send)
+      : await send(apiKey as string);
     if (options.include) process.stdout.write(statusAndHeaders(response));
     process.stdout.write(formatBody(response, !!process.stdout.isTTY));
   } catch (e) {

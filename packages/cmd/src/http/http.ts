@@ -6,10 +6,15 @@ import { HttpError } from './send';
 
 const debug = _debug.extend('http');
 
+/**
+ * `warnOnUnauthorized: false` leaves out the warning for a 401, for a caller
+ * that refreshes the stored login and repeats the request.
+ */
 export async function makeRequest<T = any>(
   clientType: ClientType,
   config: RequestConfig,
-  _getClient = getClient
+  _getClient = getClient,
+  { warnOnUnauthorized = true } = {}
 ) {
   // Outside the try: a client that cannot be made is not a network error.
   const client = _getClient(clientType);
@@ -34,7 +39,9 @@ export async function makeRequest<T = any>(
       headers: error.response?.headers,
       data: error.response?.data,
     });
-    handleHTTPError(error);
+    if (warnOnUnauthorized || error.response?.status !== 401) {
+      handleHTTPError(error);
+    }
     throw error;
   }
 }

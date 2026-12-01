@@ -130,7 +130,7 @@ npx currents session share --expires-in-days 7
 
 - Retrieve information about Currents resources in JSON format. See the [REST API](https://docs.currents.dev/api) docs.
 
-ℹ️ The command requires the `--project-id` and [`--api-key`](https://docs.currents.dev/dashboard/administration/api-keys) from [Currents](https://app.currents.dev) to authenticate the request and provide the required data. Alternatively, you can set the `CURRENTS_PROJECT_ID` and `CURRENTS_API_KEY` environment variables.
+ℹ️ The command requires the `--project-id` and [`--api-key`](https://docs.currents.dev/dashboard/administration/api-keys) from [Currents](https://app.currents.dev) to authenticate the request and provide the required data. Alternatively, you can set the `CURRENTS_PROJECT_ID` and `CURRENTS_API_KEY` environment variables. On your own machine, you can run `npx currents login` instead of using an API key: `run get` and `api` use the login when no API key is set, and `npx currents whoami` shows the organization it is for.
 
 **Supported operations:**
 
@@ -147,7 +147,7 @@ npx currents session share --expires-in-days 7
 
 For more examples and usage options, run `npx currents run get --help`.
 
-To call any other REST API route, use `currents api` with the route path. It reads the API key from `--api-key` or `CURRENTS_API_KEY`:
+To call any other REST API route, use `currents api` with the route path. It reads the API key from `--api-key` or `CURRENTS_API_KEY`, or else uses the login of `currents login`:
 
 ```sh
 npx currents api /v1/runs/<run-id>

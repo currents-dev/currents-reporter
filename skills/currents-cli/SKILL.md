@@ -26,6 +26,7 @@ Before you use a command, run `currents <command> --help` for its options and ex
 
 - Record key, in `CURRENTS_RECORD_KEY` or `--key`: `run upload`, `run cancel`, `cache`.
 - API key, in `CURRENTS_API_KEY` or `--api-key`: `run get`, `run share`, `api`.
+- On a person's machine, `currents login` signs in through the browser instead of an API key. `run get` and `api` use the login when no API key is set; `currents whoami` shows the organization it is for. It cannot be used for `run share`, `run attach` or `session`.
 - `run attach` and `session` take either key. The record key wins when both are set.
 
 Both keys come from the Currents dashboard. Set them as environment variables or CI secrets, not as options.
@@ -33,6 +34,7 @@ Both keys come from the Currents dashboard. Set them as environment variables or
 ## Safety
 
 - Never print, log or commit a key, and do not put one in a command you show to the user. Write `<record-key>` or name the environment variable.
+- Do not print, copy or commit `credentials.json` (in `~/.config/currents` by default), which `currents login` writes. It holds a token that keeps the login working.
 - Do not commit `.currents-session/`, which `session start` writes.
 - Anyone with a share link can open what you attach. Attach only test data and files from development accounts.
 - `run attach` and `session attach` refuse `.env` files and skip hidden files. Do not rename or copy files to get around this.

@@ -8,8 +8,10 @@ import {
   getAPIGetRunCommandConfig,
 } from '../../config/api';
 import { info } from '../../logger';
+import { withLoginRefreshOn401 } from '../auth';
 
-export async function handleGetRun() {
+/** `withStoredLogin`: the API key is the access token of `currents login`. */
+export async function handleGetRun({ withStoredLogin = false } = {}) {
   try {
     const config = getAPIGetRunCommandConfig();
     if (!config) {
@@ -29,7 +31,11 @@ export async function handleGetRun() {
           pwLastRun: config.pwLastRun,
         };
 
-    const result = await getRun(config.apiKey, params);
+    const result = withStoredLogin
+      ? await withLoginRefreshOn401(config.apiKey, (apiKey) =>
+          getRun(apiKey, params, { warnOnUnauthorized: false })
+        )
+      : await getRun(config.apiKey, params);
     if (config.pwLastRun && !result.data.pwLastRun) {
       // Printing the whole run instead would give Playwright a .last-run.json
       // it cannot read.

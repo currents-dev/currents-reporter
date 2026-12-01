@@ -1,7 +1,7 @@
 import { debug as _debug } from '@debug';
 import { ValidationError } from '@lib/error';
 import { dim, error } from '@logger';
-import { ciAuthHints } from './keys';
+import { missingKeyHints } from './keys';
 
 type ConfigKeys = Record<
   string,
@@ -79,8 +79,8 @@ export function getValidatedConfig<T extends ConfigKeys, R>(
         `${getConfigName(configKeys, key)} is required: pass ${dim(
           getCLIOptionName(configKeys, key)
         )}${env ? ` or set ${dim(env)}` : ''}${
-          key in ciAuthHints
-            ? `; ${ciAuthHints[key as keyof typeof ciAuthHints]}`
+          key in missingKeyHints
+            ? `; ${missingKeyHints[key as keyof typeof missingKeyHints]}`
             : ''
         }`
       );
