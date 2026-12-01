@@ -41,8 +41,8 @@ export const sharedConfigKeys = {
   },
 } as const;
 
-/** Added to the error for a missing key: how to get one without a stored secret. */
-export const ciAuthHints = {
+/** Added to the error for a missing key: how to get one. */
+export const missingKeyHints = {
   recordKey: `in CI, run \`currents ci auth get-record-key\` and set ${sharedConfigKeys.recordKey.env} to its output`,
   apiKey: `on your machine, run \`currents login\`; in CI, run \`currents ci auth get-api-token\` and set ${sharedConfigKeys.apiKey.env} to its output`,
 };
