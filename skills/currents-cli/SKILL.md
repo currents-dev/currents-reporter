@@ -34,7 +34,7 @@ Both keys come from the Currents dashboard. Set them as environment variables or
 ## Safety
 
 - Never print, log or commit a key, and do not put one in a command you show to the user. Write `<record-key>` or name the environment variable.
-- Do not print, copy or commit `credentials.json` (in `~/.config/currents` by default), which `currents login` writes. It holds a token that keeps the login working.
+- Do not read, print, copy or commit the login of `currents login`: the `currents-cli` item in the OS keychain, or `credentials.json` (in `~/.config/currents` by default) where there is no keychain. It holds a token that keeps the login working.
 - Do not commit `.currents-session/`, which `session start` writes.
 - Anyone with a share link can open what you attach. Attach only test data and files from development accounts.
 - `run attach` and `session attach` refuse `.env` files and skip hidden files. Do not rename or copy files to get around this.
