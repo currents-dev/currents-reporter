@@ -2,6 +2,10 @@
 
 ## [3.6.0](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fcmd-v3.5.0...%40currents%2Fcmd-v3.6.0) (2026-12-02)
 
+`currents login` logs in to Currents in the browser. `currents api` and `currents run get` then work without an API key, with access to read runs and projects. `currents whoami` shows the organization and scopes of the login, and `currents logout` revokes it. The login is stored in the macOS Keychain, or on Linux in the Secret Service keyring through `secret-tool`. Elsewhere it is stored in `~/.config/currents/credentials.json`, and `currents login` says so. Set `CURRENTS_CREDENTIALS_STORE=file` to always use the file. CI keeps using `CURRENTS_API_KEY` and record keys; nothing changes there.
+
+`currents watch <run-id>` (hidden, beta) follows a run while it records and prints each test result, the step a running test is on, and errors.
+
 ### Features
 
 * **cmd:** add hidden beta `currents watch <run-id>` ([#545](https://github.com/currents-dev/currents-reporter/issues/545)) ([f60dded](https://github.com/currents-dev/currents-reporter/commit/f60dded5e9aa82c1009955d71c6bc69f339bd6f4))
