@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.6.0](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fcmd-v3.5.0...%40currents%2Fcmd-v3.6.0) (2026-12-02)
+
+### Features
+
+* **cmd:** add hidden beta `currents watch <run-id>` ([#545](https://github.com/currents-dev/currents-reporter/issues/545)) ([f60dded](https://github.com/currents-dev/currents-reporter/commit/f60dded5e9aa82c1009955d71c6bc69f339bd6f4))
+* **cmd:** add login, logout and whoami with a browser OAuth login ([#533](https://github.com/currents-dev/currents-reporter/issues/533)) ([11d3c83](https://github.com/currents-dev/currents-reporter/commit/11d3c83bde6726d209f5c4bfd9a03b111d463c59))
+* **cmd:** print the steps of running tests in currents watch ([#547](https://github.com/currents-dev/currents-reporter/issues/547)) ([5fc635d](https://github.com/currents-dev/currents-reporter/commit/5fc635dca95bb09e1c93245e807bf93a7eff3dcf))
+* **cmd:** read a run's event stream into test events ([#544](https://github.com/currents-dev/currents-reporter/issues/544)) ([7e1a0e8](https://github.com/currents-dev/currents-reporter/commit/7e1a0e8136116b00612214609fd6826cee06fba7))
+* **cmd:** reconnect currents watch when the run stream fails ([#546](https://github.com/currents-dev/currents-reporter/issues/546)) ([8a773f1](https://github.com/currents-dev/currents-reporter/commit/8a773f1a2da80cd03caf5ce7dd7f3a78d205a285))
+* **cmd:** store the currents login in the OS keychain ([#548](https://github.com/currents-dev/currents-reporter/issues/548)) ([8a844fc](https://github.com/currents-dev/currents-reporter/commit/8a844fcadc27b15afdd866f327c3d41721c15bc2))
+
 ## [3.5.0](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fcmd-v3.4.0...%40currents%2Fcmd-v3.5.0) (2026-11-24)
 
 On GitLab, `currents` sends the job's `CI_JOB_RETRY_COUNT` with the run, so Currents can tell a retried job from its first run. GitLab sets the variable from version 19.3; on older versions nothing changes. `semver` is updated to 7.8.6.
