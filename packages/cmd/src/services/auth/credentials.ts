@@ -152,14 +152,21 @@ export async function writeCredentials(
   let fileReason: string;
   try {
     await keychain.set(getKeychainAccount(), encodeLogin(login));
-    await rm(getCredentialsPath(), { force: true }).catch(() => {});
+    await rm(getCredentialsPath(), { force: true });
     return { location: keychain.name };
   } catch (e) {
     if (!(e instanceof KeychainUnavailableError)) throw e;
     fileReason = `${keychain.name} could not be used (${e.message})`;
   }
-  await keychain.delete(getKeychainAccount()).catch(() => {});
   await writeCredentialsFile(login);
+  // A keychain that cannot be read either does not matter: readCredentials
+  // then reads the file.
+  await keychain.delete(getKeychainAccount()).catch(() => {});
+  if ((await keychain.get(getKeychainAccount()).catch(() => null)) !== null) {
+    throw new Error(
+      `Could not delete the previous login from ${keychain.name}, which commands would use instead of the new one`
+    );
+  }
   return { location: getCredentialsPath(), fileReason };
 }
 
@@ -222,13 +229,19 @@ export async function assertCredentialsWritable() {
   }
 }
 
-/** Deletes the login from the keychain and from credentials.json. */
-export async function deleteCredentials() {
+/**
+ * Deletes the login from the keychain and from credentials.json. Returns why
+ * the keychain could not be used, as over SSH: a login can remain in it.
+ */
+export async function deleteCredentials(): Promise<string | undefined> {
   const keychain = getKeychainInUse();
+  let keychainError: string | undefined;
   if (keychain) {
     await keychain.delete(getKeychainAccount()).catch((e) => {
       if (!(e instanceof KeychainUnavailableError)) throw e;
+      keychainError = `${keychain.name} could not be used (${e.message})`;
     });
   }
   await rm(getCredentialsPath(), { force: true });
+  return keychainError;
 }

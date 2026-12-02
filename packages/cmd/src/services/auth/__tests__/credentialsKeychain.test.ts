@@ -2,7 +2,7 @@ import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { handleLogin } from '..';
+import { handleLogin, handleLogout } from '..';
 import {
   assertCredentialsWritable,
   deleteCredentials,
@@ -207,6 +207,51 @@ describe('currents login', () => {
 
     expect(await output()).toContain(
       `Credentials saved to ${getCredentialsPath()}`
+    );
+  });
+});
+
+describe('cleanup failures', () => {
+  it('fails the save when credentials.json cannot be deleted after a keychain save', async () => {
+    await writeFileLogin(login('old'));
+    vi.spyOn(fakeKeychain, 'set').mockImplementation(
+      async (account, secret) => {
+        items.set(account, secret);
+        // A directory in place of the file: `rm` without `recursive` fails.
+        await fs.remove(getCredentialsPath());
+        await fs.mkdir(path.join(getCredentialsPath(), 'x'), {
+          recursive: true,
+        });
+      }
+    );
+
+    await expect(writeCredentials(login('new'))).rejects.toThrow();
+  });
+
+  it('fails the save when the old keychain login cannot be deleted', async () => {
+    await writeCredentials(login('old'));
+    vi.spyOn(fakeKeychain, 'set').mockRejectedValue(
+      new KeychainUnavailableError('read-only')
+    );
+    vi.spyOn(fakeKeychain, 'delete').mockRejectedValue(
+      new KeychainUnavailableError('read-only')
+    );
+
+    await expect(writeCredentials(login('new'))).rejects.toThrow(
+      'Could not delete the previous login from the test keychain'
+    );
+  });
+
+  it('says on logout when the keychain could not be checked', async () => {
+    unavailable = 'no desktop session to unlock it';
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handleLogout();
+
+    const output = log.mock.calls.flat().join('\n');
+    expect(output).toContain('Not logged in.');
+    expect(output).toContain(
+      'A login can remain in the keychain: the test keychain could not be used (no desktop session to unlock it).'
     );
   });
 });

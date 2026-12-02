@@ -278,8 +278,9 @@ export async function handleLogout() {
   const credentials = await readCredentials();
   if (!credentials) {
     // A file that is not JSON can still hold a token.
-    await deleteCredentials();
+    const keychainError = await deleteCredentials();
     info('Not logged in.');
+    warnIfKeychainNotChecked(keychainError);
     return;
   }
   let revoked = false;
@@ -288,10 +289,19 @@ export async function handleLogout() {
   } catch (e) {
     warn(`Could not revoke the login on the server: ${(e as Error).message}`);
   }
-  await deleteCredentials();
+  const keychainError = await deleteCredentials();
   success('Logged out.');
   if (!revoked) {
     info('The login was not revoked on the server; it expires on its own.');
+  }
+  warnIfKeychainNotChecked(keychainError);
+}
+
+function warnIfKeychainNotChecked(keychainError: string | undefined) {
+  if (keychainError) {
+    warn(
+      `A login can remain in the keychain: ${keychainError}. Run "currents logout" again where the keychain can be used, e.g. in a desktop session.`
+    );
   }
 }
 
