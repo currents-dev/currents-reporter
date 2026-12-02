@@ -12,9 +12,10 @@ import { printable } from '../../lib/printable';
 import {
   assertCredentialsWritable,
   deleteCredentials,
-  getCredentialsPath,
+  describeCredentialsLocation,
   OAuthCredentials,
   readCredentials,
+  SavedCredentials,
   writeCredentials,
 } from './credentials';
 import {
@@ -90,7 +91,7 @@ async function refreshAndStore(credentials: OAuthCredentials) {
       `Could not save the refreshed login: ${(e as Error).message}. ${
         deleted
           ? 'Run "currents login" again before the next command.'
-          : `Delete ${getCredentialsPath()} and run "currents login" again before the next command: the login in it no longer works, and using it logs out every currents-cli login of your user.`
+          : `Delete ${describeCredentialsLocation()} and run "currents login" again before the next command: the login in it no longer works, and using it logs out every currents-cli login of your user.`
       }`
     );
   }
@@ -200,6 +201,7 @@ export async function handleLogin({
     );
   }
   const useBrowser = browser && canOpenBrowser();
+  let saved: SavedCredentials;
   // Over SSH, or when the browser cannot be opened here, the browser runs on
   // another machine and cannot reach the listener on 127.0.0.1, so the person
   // pastes the address instead.
@@ -236,12 +238,18 @@ export async function handleLogin({
         }
       },
     });
-    await writeCredentials(credentials);
+    saved = await writeCredentials(credentials);
   } finally {
     prompt?.close();
   }
   success(`Logged in to ${removeAuthFromUrl(apiUrl)}`);
-  info(`Credentials saved to ${getCredentialsPath()}`);
+  if (saved.fileReason) {
+    warn(
+      `Saved the login in ${saved.location}, because ${saved.fileReason}. Programs that run as your user can read it.`
+    );
+  } else {
+    info(`Credentials saved to ${saved.location}`);
+  }
   warnIfApiKeySet();
 }
 
@@ -256,13 +264,13 @@ function warnIfApiKeySet() {
 }
 
 /**
- * Revokes the stored refresh token, so that a copy of credentials.json stops
+ * Revokes the stored refresh token, so that a copy of the login stops
  * working. If that token was already rotated (a refresh whose response was
  * lost), Better Auth answers by deleting every `currents-cli` token of the
  * user, also on other machines. The CLI cannot tell: a public client cannot
  * introspect a token.
  *
- * The file is deleted also when the revocation fails. Keeping it for a retry
+ * The login is deleted also when the revocation fails. Keeping it for a retry
  * would send a token the server may have revoked already, with the same
  * result.
  */

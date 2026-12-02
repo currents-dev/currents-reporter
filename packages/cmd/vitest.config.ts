@@ -8,9 +8,10 @@ const junitFile = process.env.CURRENTS_JUNIT_FILE;
 const config = {
   test: {
     globalSetup: ['./vitest.global-setup.ts'],
-    // A directory without credentials.json, so that no test sends the login
-    // of the person running the tests.
+    // A directory without credentials.json and no keychain, so that no test
+    // sends the login of the person running the tests or adds keychain items.
     env: {
+      CURRENTS_CREDENTIALS_STORE: 'file',
       CURRENTS_CONFIG_DIR: path.join(
         os.tmpdir(),
         'currents-cmd-tests-no-login'

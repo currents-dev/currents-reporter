@@ -12,8 +12,9 @@ export type CliResult = { code: number; stdout: string; stderr: string };
 /**
  * Runs the built CLI. Only PATH and HOME are passed on from the current
  * environment, so CI variables and CURRENTS_* variables of the machine running
- * the tests do not change the result. CURRENTS_CONFIG_DIR is passed on too:
- * vitest.config.ts points it at a directory without a login.
+ * the tests do not change the result. CURRENTS_CONFIG_DIR and
+ * CURRENTS_CREDENTIALS_STORE are passed on too: vitest.config.ts sets them so
+ * that the CLI finds no login and does not use the keychain.
  *
  * `maxOpenFiles` runs the CLI under `ulimit -n`. It is set with bash, which
  * lowers the hard limit too: Node.js raises a lower soft limit to the hard one.
@@ -39,7 +40,12 @@ export function runCli(
       {
         cwd: options.cwd,
         env: {
-          ...pick(process.env, ['PATH', 'HOME', 'CURRENTS_CONFIG_DIR']),
+          ...pick(process.env, [
+            'PATH',
+            'HOME',
+            'CURRENTS_CONFIG_DIR',
+            'CURRENTS_CREDENTIALS_STORE',
+          ]),
           ...options.env,
         },
       },

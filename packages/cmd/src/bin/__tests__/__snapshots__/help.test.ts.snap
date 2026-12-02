@@ -549,10 +549,13 @@ Examples:
 exports[`command surface of the built CLI > prints the help of login 1`] = `
 "Usage: currents login [options]
 
-Log in to Currents in the browser and store the login in credentials.json in
-CURRENTS_CONFIG_DIR, or else in $XDG_CONFIG_HOME/currents (default
-~/.config/currents). \`currents api\` and \`currents run get\` use it when neither
---api-key nor CURRENTS_API_KEY is set. The login can read runs and projects.
+Log in to Currents in the browser and store the login in the macOS Keychain, or
+on Linux in the Secret Service keyring through secret-tool. Elsewhere, when the
+keychain cannot be used, or with CURRENTS_CREDENTIALS_STORE=file, the login is
+stored in credentials.json in CURRENTS_CONFIG_DIR, or else in
+$XDG_CONFIG_HOME/currents (default ~/.config/currents). \`currents api\` and
+\`currents run get\` use it when neither --api-key nor CURRENTS_API_KEY is set.
+The login can read runs and projects.
 
 Options:
   --no-browser         print the link without opening a browser
