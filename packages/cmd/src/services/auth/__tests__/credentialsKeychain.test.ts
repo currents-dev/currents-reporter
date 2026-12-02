@@ -240,6 +240,7 @@ describe('cleanup failures', () => {
     await expect(writeCredentials(login('new'))).rejects.toThrow(
       'Could not delete the previous login from the test keychain'
     );
+    expect(await fs.pathExists(getCredentialsPath())).toBe(false);
   });
 
   it('says on logout when the keychain could not be checked', async () => {

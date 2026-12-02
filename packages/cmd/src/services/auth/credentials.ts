@@ -163,6 +163,7 @@ export async function writeCredentials(
   // then reads the file.
   await keychain.delete(getKeychainAccount()).catch(() => {});
   if ((await keychain.get(getKeychainAccount()).catch(() => null)) !== null) {
+    await rm(getCredentialsPath(), { force: true });
     throw new Error(
       `Could not delete the previous login from ${keychain.name}, which commands would use instead of the new one`
     );
