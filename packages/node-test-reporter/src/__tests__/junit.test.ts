@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { create } from 'xmlbuilder2';
 import { createJUnitXML } from '../lib';
 import customReporter from '../reporter';
 import { TestEvent, TestState } from '../types';
@@ -27,10 +28,13 @@ describe('JUnit XML for recorded node:test runs', () => {
     }
   );
 
-  it('throws when an error value contains the CDATA end ]]>', async () => {
-    await expect(report(readEvents('cdata'))).rejects.toThrow(
-      'The string contains invalid characters.'
-    );
+  it('writes a complete report when an assertion value contains ]]>', async () => {
+    const xml = await report(readEvents('cdata'));
+    const failures = create(xml)
+      .root()
+      .node.ownerDocument?.getElementsByTagName('failure');
+    expect(failures?.length).toBe(1);
+    expect(failures?.item(0)?.textContent).toContain('before ]]> after ]]>');
   });
 });
 

@@ -82,7 +82,14 @@ function flattenTests(tests: TestNode[], parentElement: XMLBuilder) {
         });
 
         if (typeof test.failure?.stack === 'object') {
-          failureElement.dat(formatError(test.failure.stack));
+          const stack = formatError(test.failure.stack);
+          // XML cannot represent this literal in a CDATA section. The builder
+          // can serialize it as escaped text without losing the assertion.
+          if (stack.includes(']]>')) {
+            failureElement.txt(stack);
+          } else {
+            failureElement.dat(stack);
+          }
         } else {
           failureElement.txt(test.failure?.stack as string);
         }
