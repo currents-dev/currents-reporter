@@ -39,7 +39,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "@babel/code-frame": "^7.26.2",
+    "@babel/code-frame": "^8.0.6",
     "debug": "^4.4.0",
     "stack-utils": "^2.0.3",
     "yargs": "^17.7.2"
