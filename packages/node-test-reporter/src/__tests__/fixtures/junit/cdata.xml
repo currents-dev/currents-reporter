@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="root" success="false" time="0.067338">
+  <testsuite name="cdata.fixture.mjs" timestamp="2025-01-02T03:04:05.678Z" hostname="test-host" success="false" time="0.003399" failures="1" skipped="0">
+    <testcase name="cdata end ]]&gt; in name and actual value" time="0.000586">
+      <failure type="testCodeFailure" message="Expected values to be strictly equal:
++ actual - expected
+
++ 'before ]]&gt; after ]]&gt;'
+- ']]&gt;'
+
+{
+  &quot;code&quot;: &quot;ERR_TEST_FAILURE&quot;,
+  &quot;failureType&quot;: &quot;testCodeFailure&quot;,
+  &quot;cause&quot;: {
+    &quot;generatedMessage&quot;: true,
+    &quot;code&quot;: &quot;ERR_ASSERTION&quot;,
+    &quot;actual&quot;: &quot;before ]]&gt; after ]]&gt;&quot;,
+    &quot;expected&quot;: &quot;]]&gt;&quot;,
+    &quot;operator&quot;: &quot;strictEqual&quot;,
+    &quot;diff&quot;: &quot;simple&quot;
+  }
+}
+">{
+  "code": "ERR_TEST_FAILURE",
+  "failureType": "testCodeFailure",
+  "cause": {
+    "generatedMessage": true,
+    "code": "ERR_ASSERTION",
+    "actual": "before ]]&gt; after ]]&gt;",
+    "expected": "]]&gt;",
+    "operator": "strictEqual",
+    "diff": "simple"
+  }
+}
+</failure>
+    </testcase>
+  </testsuite>
+</testsuites>
