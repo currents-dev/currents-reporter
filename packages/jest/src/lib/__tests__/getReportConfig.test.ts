@@ -15,4 +15,17 @@ describe('getReportConfig', () => {
     expect(cliArgs.options).not.toHaveProperty('_');
     expect(cliArgs.options).not.toHaveProperty('$0');
   });
+
+  // currents run upload rebuilds the jest command from these options.
+  it('keeps only the options jest-cli defines, under their camelCase names', () => {
+    process.argv = [
+      'node',
+      'jest',
+      '--max-workers=2',
+      '--not-a-jest-option',
+      '--ci',
+    ];
+    const { cliArgs } = getReportConfig({} as Config.GlobalConfig);
+    expect(cliArgs.options).toEqual({ ci: true, maxWorkers: '2' });
+  });
 });
