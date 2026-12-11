@@ -1,7 +1,6 @@
 import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { create } from 'xmlbuilder2';
 import { createJUnitXML } from '../lib';
 import customReporter from '../reporter';
 import { TestEvent, TestState } from '../types';
@@ -21,21 +20,12 @@ beforeEach(() => {
 });
 
 describe('JUnit XML for recorded node:test runs', () => {
-  it.each(['basic', 'failures', 'chars', 'empty', 'no-files'])(
+  it.each(['basic', 'failures', 'chars', 'cdata', 'empty', 'no-files'])(
     '%s',
     async (name) => {
       expectFixture(name, await report(readEvents(name)));
     }
   );
-
-  it('writes a complete report when an assertion value contains ]]>', async () => {
-    const xml = await report(readEvents('cdata'));
-    const failures = create(xml)
-      .root()
-      .node.ownerDocument?.getElementsByTagName('failure');
-    expect(failures?.length).toBe(1);
-    expect(failures?.item(0)?.textContent).toContain('before ]]> after ]]>');
-  });
 });
 
 describe('createJUnitXML', () => {
