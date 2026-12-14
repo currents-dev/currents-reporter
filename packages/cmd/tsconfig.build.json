@@ -1,18 +1,20 @@
 {
   "extends": "./tsconfig.json",
-  // The build loads @currents/rules from node_modules, so that the bundle
-  // requires the package instead of copying it in. tsconfig.json maps it to
-  // its source, so that type checks and tests don't need it built first.
+  // Paths resolve from the package root: with baseUrl "src", esbuild resolves
+  // `import 'debug'` to src/debug instead of the npm package. @currents/rules is
+  // bundled from its source, as the publish workflow builds only this package.
   "compilerOptions": {
+    "baseUrl": ".",
     "paths": {
-      "@debug": ["debug"],
-      "@debug/*": ["debug/*"],
-      "@env": ["env"],
-      "@env/*": ["env/*"],
-      "@lib": ["lib"],
-      "@lib/*": ["lib/*"],
-      "@logger": ["logger"],
-      "@logger/*": ["logger/*"]
+      "@debug": ["src/debug"],
+      "@debug/*": ["src/debug/*"],
+      "@env": ["src/env"],
+      "@env/*": ["src/env/*"],
+      "@lib": ["src/lib"],
+      "@lib/*": ["src/lib/*"],
+      "@logger": ["src/logger"],
+      "@logger/*": ["src/logger/*"],
+      "@currents/rules": ["../rules/src"]
     }
   }
 }
