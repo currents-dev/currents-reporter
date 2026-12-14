@@ -18,8 +18,8 @@
     "lint": "TIMING=1 eslint \"**/*.ts*\"",
     "rm": "rimraf dist",
     "types": "tsc --noEmit",
-    "build": "tsup-node --minify --dts",
-    "dev": "tsup-node --watch --dts",
+    "build": "tsup --minify --dts",
+    "dev": "tsup --watch --dts",
     "release": "release-it",
     "publish:npm": "npm run rm  && npm run build && ./publish.js"
   },
@@ -45,12 +45,10 @@
     "tests reporter",
     "ci"
   ],
-  "dependencies": {
-    "debug": "^4.4.0"
-  },
   "devDependencies": {
     "@release-it/conventional-changelog": "^12.0.0",
     "commander": "^13.1.0",
+    "debug": "^4.4.0",
     "release-it": "^21.0.2",
     "rimraf": "^6.0.1",
     "tsup": "^8.4.0",
