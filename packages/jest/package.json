@@ -17,31 +17,29 @@
     "rm": "rimraf dist",
     "lint": "TIMING=1 eslint \"**/*.ts*\"",
     "types": "tsc --noEmit",
-    "build": "tsup-node --minify --dts",
-    "dev": "tsup-node --watch --dts",
+    "build": "tsup --minify --dts",
+    "dev": "tsup --watch --dts",
     "release": "release-it",
     "publish:npm": "npm run rm  && npm run build && ./publish.js"
   },
   "devDependencies": {
+    "@babel/code-frame": "^7.26.2",
     "@jest/reporters": "^30.5.2",
     "@jest/types": "^30.4.1",
     "@release-it/conventional-changelog": "^12.0.0",
-    "release-it": "^21.0.2",
     "@types/babel__code-frame": "^7.0.6",
     "@types/fs-extra": "^11.0.4",
     "@types/node": "^25.5.0",
     "commander": "^13.1.0",
+    "debug": "^4.4.0",
     "fs-extra": "^11.3.4",
     "jest": "^30.4.2",
+    "release-it": "^21.0.2",
     "rimraf": "^6.0.1",
+    "stack-utils": "^2.0.3",
     "ts-jest": "^29.4.12",
     "tsup": "^8.3.5",
     "typescript": "^5.9.3"
-  },
-  "dependencies": {
-    "@babel/code-frame": "^7.26.2",
-    "debug": "^4.4.0",
-    "stack-utils": "^2.0.3"
   },
   "peerDependencies": {
     "jest": ">=29.5.0"

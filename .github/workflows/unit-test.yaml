@@ -41,6 +41,24 @@ jobs:
         run: |
           npx turbo run build --filter=@currents/cmd --filter=@currents/jest --filter=@currents/node-test-reporter
 
+      - name: Run Script Tests
+        run: |
+          node --test scripts/bundle-licenses.test.js
+
+      # Runs the packed reporter from a folder without the repo's node_modules,
+      # so it fails if dist needs a package that isn't bundled.
+      - name: Run the Packed Node Test Reporter
+        run: |
+          dir="$RUNNER_TEMP/packed-node-test-reporter"
+          mkdir -p "$dir"
+          npm pack --workspace @currents/node-test-reporter --pack-destination "$dir"
+          cd "$dir"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund ./currents-node-test-reporter-*.tgz
+          printf "import test from 'node:test';\ntest('passes', () => {});\n" > sample.test.mjs
+          node --test --test-reporter=@currents/node-test-reporter --test-reporter-destination=junit.xml sample.test.mjs
+          grep '<testcase name="passes"' junit.xml
+
       - name: Run Rules Tests
         working-directory: ./packages/rules
         run: |
