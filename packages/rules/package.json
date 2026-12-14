@@ -46,7 +46,7 @@
   },
   "devDependencies": {
     "@release-it/conventional-changelog": "^12.0.0",
-    "@types/lodash": "^4.17.16",
+    "@types/lodash": "^4.17.28",
     "commander": "^14.0.0",
     "release-it": "^21.0.2",
     "rimraf": "^6.0.1",
