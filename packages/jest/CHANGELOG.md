@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.1](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fjest-v2.0.0...%40currents%2Fjest-v2.0.1) (2026-12-18)
+
+The reporter loads under pnpm with `hoist=false`. It used to fail with `Cannot find module 'jest-cli'`, because it required `jest-cli` without declaring it and a strict `node_modules` layout does not expose it. It now resolves the `jest` peer from its own location and loads `jest-cli` and `yargs` through it, falling back to its own location for a project that has `jest-cli` without `jest`. The reporter also bundles its runtime dependencies, so it installs with no dependencies of its own; `jest` stays a peer dependency.
+
+This is 2.0.1-beta.0 released as stable; the code is the same.
+
+### Bug Fixes
+
+* load jest-cli and yargs through the jest peer in @currents/jest ([32ef5db](https://github.com/currents-dev/currents-reporter/commit/32ef5db08a87986788e0ef93ce8dcbbb16c5b674))
+* load the jest-cli nearest to @currents/jest before the jest peer ([ee902bb](https://github.com/currents-dev/currents-reporter/commit/ee902bb6b5c9eeebe8757f0c2f3450fff51cb93c))
+
 ## [2.0.1-beta.0](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fjest-v2.0.0...%40currents%2Fjest-v2.0.1-beta.0) (2026-12-18)
 
 The reporter loads under pnpm with `hoist=false`. It used to fail with `Cannot find module 'jest-cli'`, because it required `jest-cli` without declaring it and a strict `node_modules` layout does not expose it. It now resolves the `jest` peer from its own location and loads `jest-cli` and `yargs` through it, falling back to its own location for a project that has `jest-cli` without `jest`. The reporter also bundles its runtime dependencies, so it installs with no dependencies of its own; `jest` stays a peer dependency.
