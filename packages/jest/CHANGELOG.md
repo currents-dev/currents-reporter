@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.0.1-beta.0](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fjest-v2.0.0...%40currents%2Fjest-v2.0.1-beta.0) (2026-12-18)
+
+The reporter loads under pnpm with `hoist=false`. It used to fail with `Cannot find module 'jest-cli'`, because it required `jest-cli` without declaring it and a strict `node_modules` layout does not expose it. It now resolves the `jest` peer from its own location and loads `jest-cli` and `yargs` through it, falling back to its own location for a project that has `jest-cli` without `jest`. The reporter also bundles its runtime dependencies, so it installs with no dependencies of its own; `jest` stays a peer dependency.
+
+### Bug Fixes
+
+* load jest-cli and yargs through the jest peer in @currents/jest ([32ef5db](https://github.com/currents-dev/currents-reporter/commit/32ef5db08a87986788e0ef93ce8dcbbb16c5b674))
+* load the jest-cli nearest to @currents/jest before the jest peer ([ee902bb](https://github.com/currents-dev/currents-reporter/commit/ee902bb6b5c9eeebe8757f0c2f3450fff51cb93c))
+
 # [2.0.0](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fjest-v1.5.1...%40currents%2Fjest-v2.0.0) (2026-11-04)
 
 The reporter requires Node.js 22.13 or later, and now runs on Node.js 26. On an older Node.js, Jest fails to load the reporter with a message that says to upgrade Node.js or to use `@currents/jest@1`. The colors of its output follow Node.js: `NO_COLOR` and `NODE_DISABLE_COLORS` turn them off, `FORCE_COLOR=4` and `FORCE_COLOR=yes` no longer turn them on, and Jest's `--color` and `--colors` are no longer read. The reporter installs fewer packages, and declares `stack-utils`, which it uses, so it works with strict installers such as pnpm.
