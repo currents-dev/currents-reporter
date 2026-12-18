@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.6.1](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fcmd-v3.6.0...%40currents%2Fcmd-v3.6.1) (2026-12-18)
+
+Installing `@currents/cmd` no longer adds any other package. Its runtime dependencies — `commander`, `@commander-js/extra-typings`, `@currents/commit-info`, `@currents/rules`, `debug` and `dotenv` — are bundled into `dist`, so you get the versions we tested rather than whatever the version ranges resolve to at install time, and a compromised release of a dependency cannot reach your install. `dotenv` is updated to 18.0.10. The commands, their options and their output are unchanged.
+
+This is 3.6.1-beta.0 released as stable; the code is the same.
+
 ## [3.6.1-beta.0](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fcmd-v3.6.0...%40currents%2Fcmd-v3.6.1-beta.0) (2026-12-18)
 
 Installing `@currents/cmd` no longer adds any other package. Its runtime dependencies — `commander`, `@commander-js/extra-typings`, `@currents/commit-info`, `@currents/rules`, `debug` and `dotenv` — are bundled into `dist`, so you get the versions we tested rather than whatever the version ranges resolve to at install time, and a compromised release of a dependency cannot reach your install. `dotenv` is updated to 18.0.10. The commands, their options and their output are unchanged.
