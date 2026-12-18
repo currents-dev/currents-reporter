@@ -1,5 +1,9 @@
 # Changelog
 
+## [3.6.1-beta.0](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fcmd-v3.6.0...%40currents%2Fcmd-v3.6.1-beta.0) (2026-12-18)
+
+Installing `@currents/cmd` no longer adds any other package. Its runtime dependencies — `commander`, `@commander-js/extra-typings`, `@currents/commit-info`, `@currents/rules`, `debug` and `dotenv` — are bundled into `dist`, so you get the versions we tested rather than whatever the version ranges resolve to at install time, and a compromised release of a dependency cannot reach your install. `dotenv` is updated to 18.0.10. The commands, their options and their output are unchanged.
+
 ## [3.6.0](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fcmd-v3.5.0...%40currents%2Fcmd-v3.6.0) (2026-12-02)
 
 `currents login` logs in to Currents in the browser. `currents api` and `currents run get` then work without an API key, with access to read runs and projects. `currents whoami` shows the organization and scopes of the login, and `currents logout` revokes it. The login is stored in the macOS Keychain, or on Linux in the Secret Service keyring through `secret-tool`. Elsewhere it is stored in `~/.config/currents/credentials.json`, and `currents login` says so. Set `CURRENTS_CREDENTIALS_STORE=file` to always use the file. CI keeps using `CURRENTS_API_KEY` and record keys; nothing changes there.
