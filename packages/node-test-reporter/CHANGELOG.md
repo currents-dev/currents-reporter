@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.0.1](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fnode-test-reporter-v2.0.0...%40currents%2Fnode-test-reporter-v2.0.1) (2026-12-18)
+
+A failing test whose assertion text contains `]]>` no longer loses the whole report. That text cannot appear inside a CDATA section, and the reporter used to throw `InvalidCharacterError` and write no file at all, so the run never reached Currents. It now writes such a failure as escaped text, and the report has the complete assertion. The reporter also writes JUnit XML on its own and bundles `debug`, so it installs with no dependencies of its own.
+
+This is 2.0.1-beta.0 released as stable; the code is the same.
+
+### Bug Fixes
+
+* preserve JUnit reports with literal CDATA terminators ([ceeb887](https://github.com/currents-dev/currents-reporter/commit/ceeb887f598974ce5809cce44b6de5eb4fef822b))
+
 ## [2.0.1-beta.0](https://github.com/currents-dev/currents-reporter/compare/%40currents%2Fnode-test-reporter-v2.0.0...%40currents%2Fnode-test-reporter-v2.0.1-beta.0) (2026-12-18)
 
 A failing test whose assertion text contains `]]>` no longer loses the whole report. That text cannot appear inside a CDATA section, and the reporter used to throw `InvalidCharacterError` and write no file at all, so the run never reached Currents. It now writes such a failure as escaped text, and the report has the complete assertion. The reporter also writes JUnit XML on its own and bundles `debug`, so it installs with no dependencies of its own.
